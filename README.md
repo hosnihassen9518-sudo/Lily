@@ -12,7 +12,7 @@ lily_device_platform/
 ├── backend/          FastAPI REST API + database + MQTT integration
 ├── admin_portal/     React/Vite administration portal
 ├── mobile_app/       Flutter Android/iOS/Web companion app
-├── esp32_device/     ESP32-S3 PlatformIO firmware
+├── esp32_device/     ESP32-S3 and XIAO ESP32-C3 PlatformIO firmware
 └── docs/             Architecture and development notes
 ```
 
@@ -55,7 +55,7 @@ lily_device_platform/
 - Account/logout
 
 ### ESP32
-- ESP32-S3 PlatformIO firmware
+- ESP32-S3 and XIAO ESP32-C3 PlatformIO firmware
 - Factory serial/secret
 - Setup Wi-Fi AP
 - Secure pairing

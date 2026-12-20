@@ -17,21 +17,13 @@ class DeviceScreen extends StatefulWidget {
 
 class _DeviceScreenState extends State<DeviceScreen> {
   bool initialized = false;
-  bool lightOn = false;
+  bool changingLightPower = false;
   double brightness = 100;
   double volume = 50;
   Color color = Colors.white;
 
-  Device? get device {
-    for (final d in context.read<AppState>().devices) {
-      if (d.id == widget.deviceId) return d;
-    }
-    return null;
-  }
-
   void initialize(Device d) {
     if (initialized) return;
-    lightOn = d.lightEnabled;
     brightness = d.brightness.toDouble();
     volume = d.volume.toDouble();
     color = Color.fromARGB(255, d.r, d.g, d.b);
@@ -50,17 +42,13 @@ class _DeviceScreenState extends State<DeviceScreen> {
     }
   }
 
-  Future<void> pushLight() async {
-    final d = device;
-    if (d == null) return;
+  Future<void> _setLightPower(int deviceId, bool enabled) async {
+    setState(() => changingLightPower = true);
     await _run(() => context.read<AppState>().api.setLight(
-          d.id,
-          enabled: lightOn,
-          brightness: d.hasCapability('brightness') ? brightness.round() : null,
-          r: d.hasCapability('rgb') ? (color.r * 255).round() : null,
-          g: d.hasCapability('rgb') ? (color.g * 255).round() : null,
-          b: d.hasCapability('rgb') ? (color.b * 255).round() : null,
+          deviceId,
+          enabled: enabled,
         ));
+    if (mounted) setState(() => changingLightPower = false);
   }
 
   @override
@@ -121,12 +109,9 @@ class _DeviceScreenState extends State<DeviceScreen> {
                               style: TextStyle(
                                   fontSize: 18, fontWeight: FontWeight.w800))),
                       Switch(
-                        value: lightOn,
-                        onChanged: d.online
-                            ? (v) async {
-                                setState(() => lightOn = v);
-                                await pushLight();
-                              }
+                        value: d.lightEnabled,
+                        onChanged: d.online && !changingLightPower
+                            ? (v) => _setLightPower(d.id, v)
                             : null,
                       ),
                     ]),
@@ -141,7 +126,10 @@ class _DeviceScreenState extends State<DeviceScreen> {
                         onChanged: d.online
                             ? (v) => setState(() => brightness = v)
                             : null,
-                        onChangeEnd: d.online ? (_) => pushLight() : null,
+                        onChangeEnd: d.online
+                            ? (v) => _run(() => state.api.setLight(d.id,
+                                enabled: d.lightEnabled, brightness: v.round()))
+                            : null,
                       ),
                     ],
                     if (d.hasCapability('rgb')) ...[
@@ -155,7 +143,13 @@ class _DeviceScreenState extends State<DeviceScreen> {
                                   onTap: d.online
                                       ? () async {
                                           setState(() => color = preset);
-                                          await pushLight();
+                                          await _run(() => state.api.setLight(
+                                                d.id,
+                                                enabled: d.lightEnabled,
+                                                r: (preset.r * 255).round(),
+                                                g: (preset.g * 255).round(),
+                                                b: (preset.b * 255).round(),
+                                              ));
                                         }
                                       : null,
                                   child: Container(
