@@ -20,17 +20,18 @@ Map<String, dynamic> _device(
   String theme,
   String image,
   List<String> capabilities,
-) => {
-  'id': id,
-  'serial_number': 'TEST-$id',
-  'smart_home': {
-    'model_key': model,
-    'model_name': model,
-    'theme_key': theme,
-    'image_key': image,
-    'capabilities': capabilities,
-  },
-};
+) =>
+    {
+      'id': id,
+      'serial_number': 'TEST-$id',
+      'smart_home': {
+        'model_key': model,
+        'model_name': model,
+        'theme_key': theme,
+        'image_key': image,
+        'capabilities': capabilities,
+      },
+    };
 
 final _light = _device(1, 'Lily Light', 'kids', 'lily-light', ['light']);
 final _speaker = _device(2, 'Lily Light + Speaker', 'kids', 'lily-speaker', [
@@ -53,8 +54,8 @@ void main() {
             final Object result = path.endsWith('/auth/me')
                 ? {'id': user}
                 : path.endsWith('/devices')
-                ? [_light, _speaker, _gaming]
-                : [];
+                    ? [_light, _speaker, _gaming]
+                    : [];
             return http.Response(jsonEncode(result), 200);
           }),
         );
@@ -118,7 +119,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Gaming'), findsOneWidget);
 
-    await tester.tap(find.text('Lily Light + Speaker'));
+    final speaker = find.text('Lily Light + Speaker');
+    await tester.ensureVisible(speaker);
+    await tester.pumpAndSettle();
+    await tester.tap(speaker);
     await tester.pumpAndSettle();
     final picture = find.descendant(
       of: find.byType(DevicePicture),

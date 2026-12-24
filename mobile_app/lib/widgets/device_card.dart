@@ -6,7 +6,8 @@ import 'package:provider/provider.dart';
 import '../models/device.dart';
 import '../screens/device_screen.dart';
 import '../state/app_state.dart';
-import '../theme/lily_theme.dart';
+import '../theme/theme_motion.dart';
+import 'device_picture.dart';
 import 'rename_device.dart';
 
 class DeviceCard extends StatefulWidget {
@@ -81,19 +82,6 @@ class _DeviceCardState extends State<DeviceCard> {
     );
   }
 
-  String get _image {
-    if (device.hasCapability('brightness')) {
-      return 'assets/storefront/features/feature-dimming.webp';
-    }
-    if (device.supportsAudio) {
-      return 'assets/storefront/features/feature-music.webp';
-    }
-    if (device.supportsLight || device.hasCapability('power')) {
-      return 'assets/storefront/features/feature-smart.webp';
-    }
-    return LilyTheme.forDevice(device).image;
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -103,16 +91,19 @@ class _DeviceCardState extends State<DeviceCard> {
     final status = device.online
         ? 'Connected'
         : device.status == 'RESET_PENDING'
-        ? 'Reset pending'
-        : 'Disconnected';
-    final nameStyle = Theme.of(context).textTheme.titleSmall!
+            ? 'Reset pending'
+            : 'Disconnected';
+    final nameStyle = Theme.of(context)
+        .textTheme
+        .titleSmall!
         .copyWith(fontSize: 16, height: 1.15, fontWeight: FontWeight.w800);
     final nameHeight = math.max(
       48.0,
       MediaQuery.textScalerOf(context).scale(16) * 2.3,
     );
 
-    return Card(
+    return RgbOutline(
+        child: Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _open,
@@ -121,13 +112,14 @@ class _DeviceCardState extends State<DeviceCard> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Stack(
+              fit: StackFit.passthrough,
               children: [
-                Image.asset(
-                  _image,
-                  width: double.infinity,
-                  height: 118,
-                  fit: BoxFit.cover,
-                  excludeFromSemantics: true,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 224),
+                  child: AspectRatio(
+                    aspectRatio: 1.10,
+                    child: DevicePicture(device: device),
+                  ),
                 ),
                 Positioned(
                   top: 10,
@@ -245,11 +237,10 @@ class _DeviceCardState extends State<DeviceCard> {
                             tooltip: _canStopAudio
                                 ? 'Stop music'
                                 : _hasAudio
-                                ? 'Play music'
-                                : 'No music loaded',
+                                    ? 'Play music'
+                                    : 'No music loaded',
                             isSelected: _canStopAudio,
-                            onPressed:
-                                device.online &&
+                            onPressed: device.online &&
                                     !_sendingAudio &&
                                     (_hasAudio || _canStopAudio)
                                 ? _switchAudio
@@ -272,7 +263,7 @@ class _DeviceCardState extends State<DeviceCard> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -316,10 +307,10 @@ class _StoreIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Image.asset(
-    'assets/storefront/features/icons/$name.webp',
-    width: size,
-    height: size,
-    color: color ?? IconTheme.of(context).color,
-    excludeFromSemantics: true,
-  );
+        'assets/storefront/features/icons/$name.webp',
+        width: size,
+        height: size,
+        color: color ?? IconTheme.of(context).color,
+        excludeFromSemantics: true,
+      );
 }

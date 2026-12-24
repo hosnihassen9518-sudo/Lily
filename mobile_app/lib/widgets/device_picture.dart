@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../models/device.dart';
+import '../models/storefront_product.dart';
+import '../state/app_state.dart';
 
 class DevicePicture extends StatelessWidget {
   const DevicePicture({super.key, required this.device});
@@ -8,6 +11,36 @@ class DevicePicture extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final product = context.watch<AppState?>()?.storefrontProduct(device);
+    final slug = product?.sku ??
+        device.storefrontIdentities
+            .where((sku) => StorefrontProduct.photoAsset(sku) != null)
+            .firstOrNull;
+    final photo = StorefrontProduct.photoAsset(slug);
+    final alignment =
+        slug == 'custom-plaque' ? const Alignment(.70, 0) : Alignment.topCenter;
+    final fallback = photo == null
+        ? _legacyPicture()
+        : Image.asset(photo,
+            alignment: alignment,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            semanticLabel: product?.name ?? device.catalogName);
+    final remoteImage = product?.image;
+    if (remoteImage == null) return fallback;
+    return Image.network(
+      remoteImage.toString(),
+      alignment: alignment,
+      fit: BoxFit.cover,
+      width: double.infinity,
+      semanticLabel: product!.name,
+      frameBuilder: (context, child, frame, synchronous) =>
+          frame == null ? fallback : child,
+      errorBuilder: (_, error, stackTrace) => fallback,
+    );
+  }
+
+  Widget _legacyPicture() {
     final key = device.productImageKey;
     final speaker = switch (key) {
       'lily-speaker' || 'gaming-speaker' => true,

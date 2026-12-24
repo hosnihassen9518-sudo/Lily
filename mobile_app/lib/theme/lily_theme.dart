@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/device.dart';
+import 'theme_motion.dart';
 
 // Colors, wordmark gradients, and imagery from Lily-Storefront.
 enum LilyTheme {
@@ -19,12 +20,12 @@ enum LilyTheme {
   gaming(
     'Gaming',
     'gaming',
-    Color(0xffeaf8f6),
-    Color(0xff102f39),
-    Color(0xff116357),
-    Color(0xff116357),
-    Color(0xffccece1),
-    Color(0xffc3e4f0),
+    Color(0xff0c1226),
+    Color(0xffeafaff),
+    Color(0xff64ffda),
+    Color(0xff1a3157),
+    Color(0xff203552),
+    Color(0xff2e2251),
     Color(0xff071c2a),
     [Color(0xff52b8ff), Color(0xff7bffb4)],
   ),
@@ -43,12 +44,12 @@ enum LilyTheme {
   birthday(
     'Birthday',
     'birthday',
-    Color(0xfffff5f0),
-    Color(0xff442742),
-    Color(0xff913c65),
-    Color(0xff913c65),
-    Color(0xfff3dbe9),
-    Color(0xffe6dcfc),
+    Color(0xfffff7fa),
+    Color(0xff472547),
+    Color(0xff94216d),
+    Color(0xffa31b73),
+    Color(0xffffcfeb),
+    Color(0xffc9efff),
     Color(0xffffe4de),
     [Color(0xff723ca8), Color(0xffce5377)],
   );
@@ -69,6 +70,46 @@ enum LilyTheme {
   final String label, art;
   final Color surface, ink, primary, cta, soft, tileAlt, hero;
   final List<Color> markColors;
+  String get storeId => switch (this) {
+        kids => 'kid-friendly',
+        home => 'home-design',
+        gaming => 'gaming',
+        birthday => 'birthday',
+      };
+
+  static LilyTheme? fromStoreId(String? id) =>
+      values.where((theme) => theme.storeId == id).firstOrNull;
+
+  String get headline => switch (this) {
+        kids => 'Little lights.\nBig adventures.',
+        home => 'A softer\nkind of light.',
+        gaming => 'Light up\nyour game.',
+        birthday => 'Make a birthday\nglow.',
+      };
+
+  LinearGradient get header => LinearGradient(
+          colors: switch (this) {
+        kids => const [
+            Color(0xffffb6bf),
+            Color(0xffffeb98),
+            Color(0xffb5eac5),
+            Color(0xffadddfc),
+            Color(0xffd5c2ff)
+          ],
+        home => const [Color(0xff182b48), Color(0xff293a53), Color(0xff434753)],
+        gaming => const [
+            Color(0xff101530),
+            Color(0xff13444b),
+            Color(0xff301952)
+          ],
+        birthday => const [
+            Color(0xffffb7da),
+            Color(0xffffdd9a),
+            Color(0xffc6efff),
+            Color(0xffe4c9ff)
+          ],
+      });
+
   String get image => 'assets/storefront/themes/$art.webp';
 
   static LilyTheme? fromPreference(String? name) =>
@@ -80,6 +121,7 @@ enum LilyTheme {
     // Factory identity stays stable when the owner renames the device.
     for (final identity in [
       device.themeKey,
+      device.imageKey,
       device.modelKey,
       device.modelName,
       device.model,
@@ -87,9 +129,9 @@ enum LilyTheme {
       device.deviceTypeName,
     ]) {
       final key = identity?.toLowerCase().replaceAll(
-        RegExp(r'[^a-z0-9]+'),
-        '-',
-      );
+            RegExp(r'[^a-z0-9]+'),
+            '-',
+          );
       if (key == null) continue;
       if (key.contains('birthday') || key.contains('custom-plaque')) {
         return birthday;
@@ -100,7 +142,8 @@ enum LilyTheme {
           key.contains('pulse-bar')) {
         return gaming;
       }
-      if (key.contains('home-design') ||
+      if (key == 'home' ||
+          key.contains('home-design') ||
           key.contains('blossom') ||
           key.contains('fold-vase')) {
         return home;
@@ -120,18 +163,22 @@ enum LilyTheme {
   }
 
   Color get headerBackground => switch (this) {
-    home => const Color(0xff182b48),
-    gaming => const Color(0xff13333c),
-    _ => surface,
-  };
+        home => const Color(0xff182b48),
+        gaming => const Color(0xff13333c),
+        _ => surface,
+      };
 
   Color get headerText =>
-      this == home || this == gaming ? const Color(0xfff9f4e9) : primary;
+      this == home || this == gaming ? const Color(0xfff9f4e9) : ink;
 
   ThemeData get data {
-    final scheme = ColorScheme.fromSeed(seedColor: primary).copyWith(
+    final dark = this == gaming;
+    final scheme = ColorScheme.fromSeed(
+      seedColor: primary,
+      brightness: dark ? Brightness.dark : Brightness.light,
+    ).copyWith(
       primary: primary,
-      onPrimary: Colors.white,
+      onPrimary: dark ? const Color(0xff082e29) : Colors.white,
       primaryContainer: soft,
       onPrimaryContainer: ink,
       secondaryContainer: tileAlt,
@@ -142,6 +189,7 @@ enum LilyTheme {
     );
     return ThemeData(
       colorScheme: scheme,
+      brightness: scheme.brightness,
       fontFamily: 'Liberation Sans',
       scaffoldBackgroundColor: surface,
       appBarTheme: AppBarTheme(
@@ -151,7 +199,7 @@ enum LilyTheme {
         elevation: 0,
       ),
       cardTheme: CardThemeData(
-        color: Colors.white,
+        color: dark ? const Color(0xff171f3b) : Colors.white,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
@@ -161,7 +209,7 @@ enum LilyTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: Colors.white,
+        fillColor: dark ? const Color(0xff171f3b) : Colors.white,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
@@ -171,6 +219,7 @@ enum LilyTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: ButtonStyle(
           minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+          backgroundBuilder: dark ? RgbOutline.button : null,
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.disabled) ? null : cta,
           ),
@@ -178,13 +227,16 @@ enum LilyTheme {
             (states) => states.contains(WidgetState.disabled)
                 ? null
                 : this == kids
-                ? ink
-                : Colors.white,
+                    ? ink
+                    : Colors.white,
           ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(minimumSize: const Size(44, 44)),
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+          backgroundBuilder: dark ? RgbOutline.button : null,
+        ),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: surface,

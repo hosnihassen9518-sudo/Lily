@@ -131,6 +131,7 @@ POLICIES = {
         "audit_events": "audit.read",
         "exchange": "public",
     },
+    "storefront": {"storefront_catalog": "authenticated"},
     "main": {"root": "public", "health": "public"},
 }
 

@@ -33,7 +33,7 @@ class ModelCreate(BaseModel):
     hardware_version: str = Field(default="1.0", min_length=1, max_length=50)
     firmware_target: str
     capabilities: list[str] | None = None
-    theme_key: str | None = Field(default=None, pattern=r"^(kids|gaming)$")
+    theme_key: str | None = Field(default=None, pattern=r"^(kids|gaming|home|birthday)$")
     image_key: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9-]+$")
 
 
@@ -44,7 +44,7 @@ class ModelUpdate(BaseModel):
     device_type_id: int | None = None
     firmware_target: str | None = None
     capabilities: list[str] | None = None
-    theme_key: str | None = Field(default=None, pattern=r"^(kids|gaming)$")
+    theme_key: str | None = Field(default=None, pattern=r"^(kids|gaming|home|birthday)$")
     image_key: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9-]+$")
 
 

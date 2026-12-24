@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/device.dart';
+import '../models/storefront_product.dart';
 import '../models/lily_appearance.dart';
 import '../models/music_track.dart';
 import '../models/home.dart';
@@ -15,11 +16,13 @@ import '../theme/lily_theme.dart';
 
 class AppState extends ChangeNotifier {
   AppState({ApiService? api, WidgetPlatform? widgetPlatform})
-    : api = api ?? ApiService() {
+      : api = api ?? ApiService() {
     widgets = WidgetSync(this.api, platform: widgetPlatform);
     this.api.onSessionInvalidated = () {
       _sessionRevision++;
       _selectedDeviceId = null;
+      _storefront = const [];
+      _catalogRefresh = null;
       profile = null;
       _preferredAppearance = null;
       devices = [];
@@ -35,6 +38,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sessionRevision++;
     api.onSessionInvalidated = null;
     super.dispose();
   }
@@ -79,8 +83,7 @@ class AppState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     if (revision != _sessionRevision ||
         key != _appearancePreferenceKey ||
-        !availableAppearances.contains(value))
-      return;
+        !availableAppearances.contains(value)) return;
     if (!await prefs.setString(key, value.name)) {
       throw StateError('Could not save appearance.');
     }
@@ -167,16 +170,14 @@ class AppState extends ChangeNotifier {
     try {
       final data = jsonDecode(saved) as Map;
       if (data['server'] != api.baseUrl ||
-          data['session'] != api.sessionIdentity)
-        return;
+          data['session'] != api.sessionIdentity) return;
       final restored = (data['devices'] as List)
           .map(
             (d) => Device.fromJson({
               ...Map<String, dynamic>.from(d),
               'online': false,
-              'status': d['status'] == 'RESET_PENDING'
-                  ? 'RESET_PENDING'
-                  : 'OFFLINE',
+              'status':
+                  d['status'] == 'RESET_PENDING' ? 'RESET_PENDING' : 'OFFLINE',
             }),
           )
           .toList();
@@ -226,7 +227,51 @@ class AppState extends ChangeNotifier {
   Device? get selectedDevice =>
       devices.where((device) => device.id == _selectedDeviceId).firstOrNull ??
       devices.firstOrNull;
-  LilyTheme get theme => themePreference ?? LilyTheme.forDevice(selectedDevice);
+  LilyTheme get theme {
+    final device = selectedDevice;
+    return themePreference ??
+        LilyTheme.fromStoreId(
+            device == null ? null : storefrontProduct(device)?.theme) ??
+        LilyTheme.forDevice(device);
+  }
+
+  List<StorefrontProduct> _storefront = const [];
+  Future<void>? _catalogRefresh;
+
+  StorefrontProduct? storefrontProduct(Device device) {
+    for (final identity in device.storefrontIdentities) {
+      final match = _storefront
+          .where((p) =>
+              p.sku == identity ||
+              StorefrontProduct.identityKey(p.name) == identity)
+          .firstOrNull;
+      if (match != null) return match;
+    }
+    return null;
+  }
+
+  Future<void> refreshStorefront() {
+    if (!authenticated) return Future.value();
+    final pending = _catalogRefresh;
+    if (pending != null) return pending;
+    final revision = _sessionRevision;
+    final request = _loadStorefront(revision);
+    _catalogRefresh = request.whenComplete(() {
+      if (revision == _sessionRevision) _catalogRefresh = null;
+    });
+    return _catalogRefresh!;
+  }
+
+  Future<void> _loadStorefront(int revision) async {
+    try {
+      final products = await api.getStorefrontCatalog();
+      if (revision != _sessionRevision) return;
+      _storefront = products;
+      notifyListeners();
+    } catch (_) {
+      // Existing device images and controls also work with an older or offline server.
+    }
+  }
 
   void selectDevice(int id) {
     if (_selectedDeviceId == id) return;
@@ -350,6 +395,8 @@ class AppState extends ChangeNotifier {
     await api.logoutSession();
     api.token = null;
     _selectedDeviceId = null;
+    _storefront = const [];
+    _catalogRefresh = null;
     profile = null;
     _preferredAppearance = null;
     devices = [];
@@ -409,9 +456,8 @@ class AppState extends ChangeNotifier {
               (d) => Device.fromJson({
                 ...d.toJson(),
                 'online': false,
-                'status': d.status == 'RESET_PENDING'
-                    ? 'RESET_PENDING'
-                    : 'OFFLINE',
+                'status':
+                    d.status == 'RESET_PENDING' ? 'RESET_PENDING' : 'OFFLINE',
               }),
             )
             .toList();

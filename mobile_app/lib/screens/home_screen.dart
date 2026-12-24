@@ -2,7 +2,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
+import '../theme/theme_motion.dart';
+import 'discover_screen.dart';
 import '../models/device.dart';
 import '../state/app_state.dart';
 import '../theme/lily_theme.dart';
@@ -14,6 +15,8 @@ import 'music_screen.dart';
 import 'widget_settings_screen.dart';
 import 'pair_device_screen.dart';
 
+enum _HomeTab { devices, homes, music, discover, profile }
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -23,15 +26,23 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   Timer? timer;
-  int index = 0;
+  _HomeTab _tab = _HomeTab.devices;
+  bool _visitedStore = false;
 
   @override
   void initState() {
     super.initState();
     timer = Timer.periodic(
       const Duration(seconds: 15),
-      (_) => context.read<AppState>().refresh().catchError((Object _) {}),
+      (timer) {
+        final state = context.read<AppState>();
+        if (timer.tick % 4 == 0) unawaited(state.refreshStorefront());
+        unawaited(state.refresh().catchError((Object _) {}));
+      },
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(context.read<AppState>().refreshStorefront());
+    });
   }
 
   @override
@@ -97,40 +108,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _devicesPage(BuildContext context) {
     final state = context.watch<AppState>();
-    if (state.devices.isEmpty) {
-      return RefreshIndicator(
-        onRefresh: state.refresh,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            _header(context),
-            const SizedBox(height: 22),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(30),
-                child: Column(
-                  children: [
-                    const Icon(Icons.devices_other, size: 48),
-                    const SizedBox(height: 12),
-                    const Text('No Lily device yet',
-                        style: TextStyle(fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 8),
-                    Text(
-                      kIsWeb
-                          ? 'Use the Lily mobile app to add and provision a device.'
-                          : 'Add your first Lily device and connect it to your home Wi-Fi.',
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     final sections = <Widget>[];
     for (final home in state.homes) {
       final homeDevices =
@@ -160,11 +137,83 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: state.refresh,
+      onRefresh: () async {
+        unawaited(state.refreshStorefront());
+        await state.refresh();
+      },
       child: ListView(
         padding: const EdgeInsets.all(16),
         physics: const AlwaysScrollableScrollPhysics(),
-        children: [_header(context), const SizedBox(height: 22), ...sections],
+        children: [
+          _header(context),
+          const SizedBox(height: 22),
+          if (state.devices.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    Icon(Icons.devices_other, size: 44),
+                    SizedBox(height: 10),
+                    Text('No Lily device yet',
+                        style: TextStyle(fontWeight: FontWeight.w800)),
+                    SizedBox(height: 6),
+                    Text(
+                      kIsWeb
+                          ? 'Use the Lily mobile app to add and provision a device.'
+                          : 'Add your first Lily device and connect it to your home Wi-Fi.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            ...sections,
+          const SizedBox(height: 12),
+          _discoverFooter(context),
+        ],
+      ),
+    );
+  }
+
+  Widget _discoverFooter(BuildContext context) {
+    final theme = context.watch<AppState>().theme;
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(20));
+    return RgbOutline(
+      radius: 20,
+      child: Material(
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: Ink(
+          decoration: BoxDecoration(gradient: theme.header),
+          child: InkWell(
+            key: const ValueKey('discover-footer'),
+            onTap: () => _selectTab(_HomeTab.discover),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+              child: SizedBox(
+                width: double.infinity,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const LilyLogo(),
+                    const SizedBox(height: 8),
+                    Text('Discover',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(
+                                color: theme.headerText,
+                                fontWeight: FontWeight.w800)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -173,7 +222,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final state = context.watch<AppState>();
     final theme = state.theme;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Container(
+      RgbOutline(
+          child: Container(
         decoration: BoxDecoration(
           color: theme.hero,
           borderRadius: BorderRadius.circular(24),
@@ -201,22 +251,36 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 140),
+              constraints: const BoxConstraints(minHeight: 172),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Padding(
                   padding: const EdgeInsets.all(18),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 155),
-                    child: Text(
-                      theme.label,
-                      style:
-                          Theme.of(context).textTheme.headlineSmall?.copyWith(
-                                color: theme == LilyTheme.gaming
-                                    ? const Color(0xffeffffc)
-                                    : theme.ink,
-                                fontWeight: FontWeight.w800,
-                              ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(theme.label,
+                            style: TextStyle(
+                              color: theme == LilyTheme.gaming
+                                  ? Colors.white
+                                  : theme.ink,
+                              fontWeight: FontWeight.w700,
+                            )),
+                        const SizedBox(height: 8),
+                        Text(theme.headline,
+                            style: Theme.of(context)
+                                .textTheme
+                                .headlineSmall
+                                ?.copyWith(
+                                  color: theme == LilyTheme.gaming
+                                      ? Colors.white
+                                      : theme.ink,
+                                  fontWeight: FontWeight.w800,
+                                )),
+                      ],
                     ),
                   ),
                 ),
@@ -224,7 +288,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-      ),
+      )),
       if (state.offline) ...[
         const SizedBox(height: 12),
         const Text('Showing saved configuration. Pull down to reconnect.')
@@ -244,24 +308,6 @@ class _HomeScreenState extends State<HomeScreen> {
               label: const Text('Add'))
       ]),
     ]);
-  }
-
-  Future<void> _openStore() async {
-    final store = Uri.https('store.lily.hosnis.com');
-    try {
-      if (await launchUrl(
-        store,
-        mode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.inAppBrowserView,
-      )) {
-        return;
-      }
-    } catch (_) {
-      // The launcher may be unavailable on this platform.
-    }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Could not open the Lily storefront.')),
-    );
   }
 
   bool _savingTheme = false;
@@ -288,7 +334,7 @@ class _HomeScreenState extends State<HomeScreen> {
         MaterialPageRoute(builder: (_) => const PairDeviceScreen()));
     if (!mounted) return;
     if (added == true) {
-      setState(() => index = 0);
+      _selectTab(_HomeTab.devices);
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Device added successfully')));
     }
@@ -339,48 +385,92 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _selectDestination(int value) {
-    if (value == 4) {
-      _openStore();
-    } else {
-      setState(() => index = value);
-    }
-  }
+  void _selectTab(_HomeTab tab) => setState(() {
+        _tab = tab;
+        if (tab == _HomeTab.discover) _visitedStore = true;
+      });
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      _devicesPage(context),
-      const HomeManagementScreen(),
-      const MusicScreen(),
-      _accountPage(context),
-    ];
+    final page = switch (_tab) {
+      _HomeTab.devices => _devicesPage(context),
+      _HomeTab.homes => const HomeManagementScreen(),
+      _HomeTab.music => const MusicScreen(),
+      _HomeTab.discover => null,
+      _HomeTab.profile => _accountPage(context),
+    };
+    final theme = context.watch<AppState>().theme;
+    final browsing = _tab == _HomeTab.discover;
+    final body = Stack(fit: StackFit.expand, children: [
+      if (page != null) page,
+      if (_visitedStore)
+        Offstage(
+            key: const ValueKey("storefront"),
+            offstage: !browsing,
+            child: SafeArea(
+              bottom: false,
+              child: DiscoverScreen(theme: theme, active: browsing),
+            )),
+    ]);
+    const headerRadius = BorderRadius.vertical(bottom: Radius.circular(20));
+    const navRadius = BorderRadius.all(Radius.circular(22));
+    Widget header() => RgbOutline(
+        borderRadius: headerRadius,
+        child: DecoratedBox(
+          decoration: BoxDecoration(gradient: theme.header),
+          child: const SizedBox.expand(),
+        ));
 
-    if (kIsWeb && MediaQuery.sizeOf(context).width >= 700) {
+    Widget themeMenu() => PopupMenuButton<String>(
+          tooltip: 'Choose app theme',
+          icon: const Icon(Icons.palette_outlined),
+          enabled: !_savingTheme,
+          onSelected: _changeTheme,
+          itemBuilder: (context) => [
+            const PopupMenuItem(value: 'automatic', child: Text('Automatic')),
+            for (final option in LilyTheme.values)
+              PopupMenuItem(value: option.name, child: Text(option.label)),
+          ],
+        );
+
+    final wide = kIsWeb && MediaQuery.sizeOf(context).width >= 700;
+    final appBar = browsing
+        ? null
+        : AppBar(
+            title: const LilyLogo(),
+            shape: const RoundedRectangleBorder(borderRadius: headerRadius),
+            clipBehavior: Clip.antiAlias,
+            flexibleSpace: header(),
+            actions: [
+                if (_tab == _HomeTab.devices) themeMenu(),
+                if (wide)
+                  IconButton(
+                      tooltip: 'Home-screen widgets',
+                      icon: const Icon(Icons.widgets_outlined),
+                      onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const WidgetSettingsScreen()))),
+                IconButton(
+                    tooltip: 'Home configuration',
+                    icon: const Icon(Icons.home_work_outlined),
+                    onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const HomeManagementScreen()))),
+                const BackendSettingsButton()
+              ]);
+    void selectDestination(int index) => _selectTab(_HomeTab.values[index]);
+
+    if (wide) {
       return Scaffold(
-        appBar: AppBar(title: const LilyLogo(), actions: [
-          IconButton(
-              tooltip: 'Home-screen widgets',
-              icon: const Icon(Icons.widgets_outlined),
-              onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => const WidgetSettingsScreen()))),
-          IconButton(
-              tooltip: 'Home configuration',
-              icon: const Icon(Icons.home_work_outlined),
-              onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => const HomeManagementScreen()))),
-          const BackendSettingsButton()
-        ]),
+        appBar: appBar,
         body: Row(
           children: [
             NavigationRail(
               extended: MediaQuery.sizeOf(context).width > 1050,
-              selectedIndex: index,
-              onDestinationSelected: _selectDestination,
+              selectedIndex: _tab.index,
+              onDestinationSelected: selectDestination,
               destinations: const [
                 NavigationRailDestination(
                     icon: Icon(Icons.devices_outlined),
@@ -395,57 +485,68 @@ class _HomeScreenState extends State<HomeScreen> {
                     selectedIcon: Icon(Icons.library_music),
                     label: Text('Music')),
                 NavigationRailDestination(
+                    icon: Icon(Icons.storefront_outlined),
+                    label: Text('Discover')),
+                NavigationRailDestination(
                     icon: Icon(Icons.person_outline),
                     selectedIcon: Icon(Icons.person),
                     label: Text('Profile')),
-                NavigationRailDestination(
-                    icon: Icon(Icons.storefront_outlined),
-                    label: Text('Discover more')),
               ],
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: pages[index]),
+            Expanded(child: body),
           ],
         ),
       );
     }
 
     return Scaffold(
-      appBar: AppBar(title: const LilyLogo(), actions: [
-        IconButton(
-            tooltip: 'Home configuration',
-            icon: const Icon(Icons.home_work_outlined),
-            onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                    builder: (_) => const HomeManagementScreen()))),
-        const BackendSettingsButton()
-      ]),
-      body: pages[index],
-      bottomNavigationBar: NavigationBar(
-        height: 80 + (MediaQuery.textScalerOf(context).scale(14) - 14) * 3,
-        selectedIndex: index,
-        onDestinationSelected: _selectDestination,
-        destinations: const [
-          NavigationDestination(
-              icon: Icon(Icons.devices_outlined),
-              selectedIcon: Icon(Icons.devices),
-              label: 'Devices'),
-          NavigationDestination(
-              icon: Icon(Icons.home_work_outlined),
-              selectedIcon: Icon(Icons.home_work),
-              label: 'Home'),
-          NavigationDestination(
-              icon: Icon(Icons.library_music_outlined),
-              selectedIcon: Icon(Icons.library_music),
-              label: 'Music'),
-          NavigationDestination(
-              icon: Icon(Icons.person_outline),
-              selectedIcon: Icon(Icons.person),
-              label: 'Profile'),
-          NavigationDestination(
-              icon: Icon(Icons.storefront_outlined), label: 'Discover more'),
-        ],
+      appBar: appBar,
+      body: body,
+      bottomNavigationBar: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+        child: ClipRRect(
+          borderRadius: navRadius,
+          child: RgbOutline(
+            borderRadius: navRadius,
+            child: NavigationBar(
+              height:
+                  80 + (MediaQuery.textScalerOf(context).scale(14) - 14) * 3,
+              selectedIndex: _tab.index,
+              onDestinationSelected: selectDestination,
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+              destinations: [
+                for (final destination in const [
+                  NavigationDestination(
+                      icon: Icon(Icons.devices_outlined),
+                      selectedIcon: Icon(Icons.devices),
+                      label: 'Devices'),
+                  NavigationDestination(
+                      icon: Icon(Icons.home_work_outlined),
+                      selectedIcon: Icon(Icons.home_work),
+                      label: 'Home'),
+                  NavigationDestination(
+                      icon: Icon(Icons.library_music_outlined),
+                      selectedIcon: Icon(Icons.library_music),
+                      label: 'Music'),
+                  NavigationDestination(
+                      icon: Icon(Icons.storefront_outlined),
+                      selectedIcon: Icon(Icons.storefront),
+                      label: 'Discover'),
+                  NavigationDestination(
+                      icon: Icon(Icons.person_outline),
+                      selectedIcon: Icon(Icons.person),
+                      label: 'Profile'),
+                ])
+                  DefaultTextStyle.merge(
+                    textAlign: TextAlign.center,
+                    child: destination,
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -710,3 +710,22 @@ button:disabled {cursor:not-allowed;opacity:.55;}
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.storefront-model-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+.storefront-model {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 10px;
+}
+.storefront-model img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 12px;
+}

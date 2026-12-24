@@ -1,3 +1,5 @@
+import 'storefront_product.dart';
+
 class Device {
   final int id;
   final int? generation;
@@ -117,6 +119,19 @@ class Device {
         'lily_v2' || 'lily v2' || 'lily-v2' => 'Lily Light + Speaker',
         _ => deviceTypeName ?? model,
       };
+  Iterable<String> get storefrontIdentities => [
+        imageKey,
+        modelKey,
+        modelName,
+        model,
+        deviceTypeKey,
+        deviceTypeName,
+        name
+      ]
+          .whereType<String>()
+          .map(StorefrontProduct.identityKey)
+          .where((key) => key.isNotEmpty);
+
   String? get appearanceKey {
     if (themeKey != null) return themeKey;
     return switch (modelKey ?? model.toLowerCase()) {
