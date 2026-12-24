@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:lily_mobile/main.dart';
+import 'package:lily_mobile/screens/discover_screen.dart';
 import 'package:lily_mobile/models/device.dart';
 import 'package:lily_mobile/models/home.dart';
 import 'package:lily_mobile/state/app_state.dart';
@@ -83,26 +83,22 @@ void main() {
     });
   }
 
-  testWidgets('Discover more opens the live Lily storefront', (tester) async {
-    const channel = MethodChannel('plugins.flutter.io/url_launcher');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    MethodCall? launch;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      launch = call;
-      return true;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  testWidgets('Discover more is the tab to the right of Profile',
+      (tester) async {
     final state = AppState();
     state.api.token = 'test-session';
     await tester.pumpWidget(
-      ChangeNotifierProvider.value(value: state, child: const LilyApp()),
-    );
-    await tester.tap(find.text('Discover more'));
+        ChangeNotifierProvider.value(value: state, child: const LilyApp()));
+    final discover = find.text('Discover more');
+    expect(tester.getCenter(discover).dx,
+        greaterThan(tester.getCenter(find.text('Profile')).dx));
+    await tester.tap(discover);
     await tester.pumpAndSettle();
-    expect(launch?.method, 'launch');
-    expect(launch?.arguments['url'], 'https://store.lily.hosnis.com');
-    expect(launch?.arguments['useSafariVC'], isTrue);
-    expect(find.text('My devices'), findsOneWidget);
+    expect(find.byType(DiscoverScreen), findsOneWidget);
+    expect(find.text('My devices'), findsNothing);
+    expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        4);
     await tester.pumpWidget(const SizedBox());
     state.dispose();
   });

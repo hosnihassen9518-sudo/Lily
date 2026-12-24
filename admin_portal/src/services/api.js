@@ -95,6 +95,7 @@ export const api = {
       "/admin/devices/export.csv" +
         (fields ? "?fields=" + encodeURIComponent(fields.join(",")) : ""),
     ),
+  storefrontCatalog: () => request("/storefront/catalog"),
   deviceModels: () => request("/admin/device-models"),
   deviceFeatures: () => request("/admin/device-features"),
   createDeviceModel: (payload) =>

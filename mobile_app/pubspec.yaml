@@ -1,7 +1,7 @@
 name: lily_mobile
 description: Lily RGB/audio device companion application.
 publish_to: "none"
-version: 0.10.6+15
+version: 0.10.7+16
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -17,7 +17,8 @@ dependencies:
   flutter_reactive_ble: ^5.6.0
   permission_handler: ^12.0.1
   file_picker: ^8.1.2
-  url_launcher: ^6.3.2
+  webview_flutter: ^4.13.1
+  web: ^1.1.1
 
 dev_dependencies:
   integration_test:
@@ -35,7 +36,7 @@ flutter:
 
     - assets/storefront/brand-mark.png
     - assets/storefront/themes/
-    - assets/storefront/features/
+    - assets/storefront/products/
     - assets/storefront/features/icons/
     - assets/storefront/fonts/LICENSE-Liberation.txt
   fonts:

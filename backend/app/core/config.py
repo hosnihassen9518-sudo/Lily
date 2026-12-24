@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     mqtt_username: str | None = None
     mqtt_password: str | None = None
 
+    storefront_base_url: str = "http://192.168.1.104:8080"
+
     music_dir: str = "./data/music"
     max_music_size_mb: int = 20
 

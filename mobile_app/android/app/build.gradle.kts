@@ -17,6 +17,7 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.example.lily_mobile"
+        manifestPlaceholders["lilyAppLabel"] = "Lily"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -26,6 +27,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (System.getenv("LILY_TEST_APK") == "true") {
+                applicationIdSuffix = ".preview"
+                manifestPlaceholders["lilyAppLabel"] = "Lily Test"
+            }
+        }
         release {
             proguardFiles("proguard-rules.pro")
             // TODO: Add your own signing config for the release build.

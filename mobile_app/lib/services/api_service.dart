@@ -1,3 +1,4 @@
+import '../models/storefront_product.dart';
 import 'dart:convert';
 import 'light_command_queue.dart';
 import 'dart:math';
@@ -339,6 +340,14 @@ class ApiService {
           Map<String, dynamic> receipt) =>
       _jsonRequest('/device-runtime/reset-complete',
           method: 'POST', body: {'receipt': receipt});
+
+  Future<List<StorefrontProduct>> getStorefrontCatalog() async {
+    final result = await _jsonRequest('/storefront/catalog');
+    return (result['products'] as List)
+        .map((product) => StorefrontProduct.fromJson(
+            Map<String, dynamic>.from(product as Map)))
+        .toList();
+  }
 
   Future<List<Device>> getDevices() async {
     final response = await _send('GET', '/devices');

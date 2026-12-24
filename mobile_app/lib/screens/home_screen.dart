@@ -2,7 +2,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
+import '../theme/theme_motion.dart';
+import 'discover_screen.dart';
 import '../models/device.dart';
 import '../state/app_state.dart';
 import '../theme/lily_theme.dart';
@@ -23,7 +24,9 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   Timer? timer;
+  static const discoverIndex = 4;
   int index = 0;
+  bool _visitedStore = false;
 
   @override
   void initState() {
@@ -32,6 +35,9 @@ class _HomeScreenState extends State<HomeScreen> {
       const Duration(seconds: 15),
       (_) => context.read<AppState>().refresh().catchError((Object _) {}),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(context.read<AppState>().refreshStorefront());
+    });
   }
 
   @override
@@ -99,7 +105,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final state = context.watch<AppState>();
     if (state.devices.isEmpty) {
       return RefreshIndicator(
-        onRefresh: state.refresh,
+        onRefresh: () async {
+          unawaited(state.refreshStorefront());
+          await state.refresh();
+        },
         child: ListView(
           padding: const EdgeInsets.all(16),
           physics: const AlwaysScrollableScrollPhysics(),
@@ -160,7 +169,10 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: state.refresh,
+      onRefresh: () async {
+        unawaited(state.refreshStorefront());
+        await state.refresh();
+      },
       child: ListView(
         padding: const EdgeInsets.all(16),
         physics: const AlwaysScrollableScrollPhysics(),
@@ -173,7 +185,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final state = context.watch<AppState>();
     final theme = state.theme;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Container(
+      RgbOutline(
+          child: Container(
         decoration: BoxDecoration(
           color: theme.hero,
           borderRadius: BorderRadius.circular(24),
@@ -201,22 +214,36 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 140),
+              constraints: const BoxConstraints(minHeight: 172),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Padding(
                   padding: const EdgeInsets.all(18),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 155),
-                    child: Text(
-                      theme.label,
-                      style:
-                          Theme.of(context).textTheme.headlineSmall?.copyWith(
-                                color: theme == LilyTheme.gaming
-                                    ? const Color(0xffeffffc)
-                                    : theme.ink,
-                                fontWeight: FontWeight.w800,
-                              ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(theme.label,
+                            style: TextStyle(
+                              color: theme == LilyTheme.gaming
+                                  ? Colors.white
+                                  : theme.ink,
+                              fontWeight: FontWeight.w700,
+                            )),
+                        const SizedBox(height: 8),
+                        Text(theme.headline,
+                            style: Theme.of(context)
+                                .textTheme
+                                .headlineSmall
+                                ?.copyWith(
+                                  color: theme == LilyTheme.gaming
+                                      ? Colors.white
+                                      : theme.ink,
+                                  fontWeight: FontWeight.w800,
+                                )),
+                      ],
                     ),
                   ),
                 ),
@@ -224,7 +251,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-      ),
+      )),
       if (state.offline) ...[
         const SizedBox(height: 12),
         const Text('Showing saved configuration. Pull down to reconnect.')
@@ -244,24 +271,6 @@ class _HomeScreenState extends State<HomeScreen> {
               label: const Text('Add'))
       ]),
     ]);
-  }
-
-  Future<void> _openStore() async {
-    final store = Uri.https('store.lily.hosnis.com');
-    try {
-      if (await launchUrl(
-        store,
-        mode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.inAppBrowserView,
-      )) {
-        return;
-      }
-    } catch (_) {
-      // The launcher may be unavailable on this platform.
-    }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Could not open the Lily storefront.')),
-    );
   }
 
   bool _savingTheme = false;
@@ -339,13 +348,10 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _selectDestination(int value) {
-    if (value == 4) {
-      _openStore();
-    } else {
-      setState(() => index = value);
-    }
-  }
+  void _selectDestination(int value) => setState(() {
+        index = value;
+        if (value == discoverIndex) _visitedStore = true;
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -356,9 +362,26 @@ class _HomeScreenState extends State<HomeScreen> {
       _accountPage(context),
     ];
 
+    final theme = context.watch<AppState>().theme;
+    final browsing = index == discoverIndex;
+    final body = Stack(fit: StackFit.expand, children: [
+      if (!browsing) pages[index],
+      if (_visitedStore)
+        Offstage(
+            key: const ValueKey("storefront"),
+            offstage: !browsing,
+            child: DiscoverScreen(theme: theme, active: browsing)),
+    ]);
+    Widget header() => RgbOutline(
+        radius: 0,
+        child: DecoratedBox(
+          decoration: BoxDecoration(gradient: theme.header),
+        ));
+
     if (kIsWeb && MediaQuery.sizeOf(context).width >= 700) {
       return Scaffold(
-        appBar: AppBar(title: const LilyLogo(), actions: [
+        appBar:
+            AppBar(title: const LilyLogo(), flexibleSpace: header(), actions: [
           IconButton(
               tooltip: 'Home-screen widgets',
               icon: const Icon(Icons.widgets_outlined),
@@ -404,14 +427,15 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: pages[index]),
+            Expanded(child: body),
           ],
         ),
       );
     }
 
     return Scaffold(
-      appBar: AppBar(title: const LilyLogo(), actions: [
+      appBar:
+          AppBar(title: const LilyLogo(), flexibleSpace: header(), actions: [
         IconButton(
             tooltip: 'Home configuration',
             icon: const Icon(Icons.home_work_outlined),
@@ -421,32 +445,36 @@ class _HomeScreenState extends State<HomeScreen> {
                     builder: (_) => const HomeManagementScreen()))),
         const BackendSettingsButton()
       ]),
-      body: pages[index],
-      bottomNavigationBar: NavigationBar(
-        height: 80 + (MediaQuery.textScalerOf(context).scale(14) - 14) * 3,
-        selectedIndex: index,
-        onDestinationSelected: _selectDestination,
-        destinations: const [
-          NavigationDestination(
-              icon: Icon(Icons.devices_outlined),
-              selectedIcon: Icon(Icons.devices),
-              label: 'Devices'),
-          NavigationDestination(
-              icon: Icon(Icons.home_work_outlined),
-              selectedIcon: Icon(Icons.home_work),
-              label: 'Home'),
-          NavigationDestination(
-              icon: Icon(Icons.library_music_outlined),
-              selectedIcon: Icon(Icons.library_music),
-              label: 'Music'),
-          NavigationDestination(
-              icon: Icon(Icons.person_outline),
-              selectedIcon: Icon(Icons.person),
-              label: 'Profile'),
-          NavigationDestination(
-              icon: Icon(Icons.storefront_outlined), label: 'Discover more'),
-        ],
-      ),
+      body: body,
+      bottomNavigationBar: RgbOutline(
+          radius: 0,
+          child: NavigationBar(
+            height: 80 + (MediaQuery.textScalerOf(context).scale(14) - 14) * 3,
+            selectedIndex: index,
+            onDestinationSelected: _selectDestination,
+            destinations: const [
+              NavigationDestination(
+                  icon: Icon(Icons.devices_outlined),
+                  selectedIcon: Icon(Icons.devices),
+                  label: 'Devices'),
+              NavigationDestination(
+                  icon: Icon(Icons.home_work_outlined),
+                  selectedIcon: Icon(Icons.home_work),
+                  label: 'Home'),
+              NavigationDestination(
+                  icon: Icon(Icons.library_music_outlined),
+                  selectedIcon: Icon(Icons.library_music),
+                  label: 'Music'),
+              NavigationDestination(
+                  icon: Icon(Icons.person_outline),
+                  selectedIcon: Icon(Icons.person),
+                  label: 'Profile'),
+              NavigationDestination(
+                  icon: Icon(Icons.storefront_outlined),
+                  selectedIcon: Icon(Icons.storefront),
+                  label: 'Discover more'),
+            ],
+          )),
     );
   }
 }

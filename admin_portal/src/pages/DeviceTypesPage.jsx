@@ -14,6 +14,9 @@ export default function DeviceTypesPage() {
   const [caps, setCaps] = useState("");
   const [models, setModels] = useState([]);
   const [features, setFeatures] = useState([]);
+  const [storefront, setStorefront] = useState([]);
+  const [storefrontError, setStorefrontError] = useState("");
+  const [loadingStorefront, setLoadingStorefront] = useState(false);
   const emptyModel = {
     key: "",
     name: "",
@@ -48,9 +51,34 @@ export default function DeviceTypesPage() {
       setError(e.message);
     }
   }
+  async function loadStorefront() {
+    setLoadingStorefront(true);
+    setStorefrontError("");
+    try {
+      const result = await api.storefrontCatalog();
+      setStorefront(result.products ?? []);
+    } catch (error) {
+      setStorefrontError(error.message);
+    } finally {
+      setLoadingStorefront(false);
+    }
+  }
+
   useEffect(() => {
     load();
+    loadStorefront();
   }, []);
+
+  function addStorefrontModel(product) {
+    const themeKey = {
+      "kid-friendly": "kids", gaming: "gaming", "home-design": "home", birthday: "birthday",
+    }[product.theme] ?? "";
+    setModel({ ...emptyModel, key: product.sku,
+      name: product.name.slice(0, 80), image_key: product.sku, theme_key: themeKey });
+    setEditing(false);
+    setError("");
+    setShowModel(true);
+  }
 
   function toggleFeature(key, checked) {
     setModel((current) => {
@@ -174,6 +202,33 @@ export default function DeviceTypesPage() {
           {notice}
         </div>
       )}
+      <section className="panel storefront-models">
+        <div className="panel-header">
+          <div>
+            <h2>Storefront catalog</h2>
+            <p>Links use the storefront SKU to share product photos with the mobile app.</p>
+          </div>
+          <button type="button" className="secondary-button"
+            disabled={loadingStorefront} onClick={loadStorefront}>Refresh catalog</button>
+        </div>
+        {storefrontError && <p className="alert" role="status">{storefrontError}</p>}
+        <div className="storefront-model-list">
+          {storefront.map((product) => {
+            const linked = models.filter((entry) => entry.image_key === product.sku);
+            const canCreate = product.theme !== "games" &&
+              !models.some((entry) => entry.key === product.sku) && can("models.create");
+            return <article className="storefront-model" key={product.sku}>
+              {product.image_url && <img src={product.image_url} alt="" loading="lazy"
+                referrerPolicy="no-referrer" />}
+              <div><strong>{product.name}</strong><br /><small>{product.sku}</small></div>
+              {linked.length > 0
+                ? <small>{linked.map((entry) => entry.name).join(", ")}</small>
+                : canCreate && <button type="button" className="secondary-button"
+                    onClick={() => addStorefrontModel(product)}>Create linked model</button>}
+            </article>;
+          })}
+        </div>
+      </section>
       {showModel && <Modal title={editing ? "Edit model" : "Create model"} wide onClose={()=>!busy && setShowModel(false)}>
       {error && <div role="alert" className="alert error">{error}</div>}
       <div>
@@ -257,6 +312,8 @@ export default function DeviceTypesPage() {
               <option value="">Default</option>
               <option value="kids">Kids</option>
               <option value="gaming">Gaming</option>
+              <option value="home">Home Design</option>
+              <option value="birthday">Birthday</option>
             </select>
           </label>
           <label>
@@ -268,6 +325,14 @@ export default function DeviceTypesPage() {
               <option value="lily-speaker">Lily Light + Speaker</option>
               <option value="gaming-light">Gaming light</option>
               <option value="gaming-speaker">Gaming light + speaker</option>
+              {model.image_key && !["lily-light", "lily-speaker", "gaming-light", "gaming-speaker"].includes(model.image_key) &&
+                !storefront.some((product) => product.sku === model.image_key) &&
+                <option value={model.image_key}>{model.image_key}</option>}
+              <optgroup label="Storefront products">
+                {storefront.map((product) => <option key={product.sku} value={product.sku}>
+                  {product.name}
+                </option>)}
+              </optgroup>
             </select>
           </label>
           <fieldset style={{ gridColumn: "1 / -1" }} disabled={busy || !ready || !can(editing ? "models.change" : "models.create")}>
