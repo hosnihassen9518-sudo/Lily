@@ -243,7 +243,7 @@ class AppState extends ChangeNotifier {
       final match = _storefront
           .where((p) =>
               p.sku == identity ||
-              StorefrontProduct.normalize(p.name) == identity)
+              StorefrontProduct.identityKey(p.name) == identity)
           .firstOrNull;
       if (match != null) return match;
     }

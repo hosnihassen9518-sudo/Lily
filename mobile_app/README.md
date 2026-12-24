@@ -105,7 +105,7 @@ The branding update is version 0.8.1 (build 6). Package/bundle identifiers remai
 ## Discover more and the storefront catalog
 
 Discover more opens the configured storefront inside the Android and iOS app.
-The default is `http://192.168.1.104:8080`. Use the same Wi-Fi or LAN as the
+The default is `http://192.168.1.28:8080`. Use the same Wi-Fi or LAN as the
 storefront server. Builds can use a different address with
 `--dart-define=STOREFRONT_URL=https://store.example.com`.
 

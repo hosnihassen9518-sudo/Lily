@@ -39,7 +39,7 @@ services:
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in the root .env}"
       DATABASE_URL: sqlite:////data/lily.db
       MUSIC_DIR: /data/music
-      STOREFRONT_BASE_URL: "${STOREFRONT_BASE_URL:-http://192.168.1.104:8080}"
+      STOREFRONT_BASE_URL: "${STOREFRONT_BASE_URL:-http://192.168.1.28:8080}"
       DEVICE_SIGNING_KEY_FILE: /data/device-signing.pem
       FIRMWARE_SOURCE_DIR: /firmware
       FIRMWARE_PIO: /opt/platformio/bin/pio

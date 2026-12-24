@@ -119,11 +119,18 @@ class Device {
         'lily_v2' || 'lily v2' || 'lily-v2' => 'Lily Light + Speaker',
         _ => deviceTypeName ?? model,
       };
-  Iterable<String> get storefrontIdentities =>
-      [imageKey, modelKey, modelName, model]
+  Iterable<String> get storefrontIdentities => [
+        imageKey,
+        modelKey,
+        modelName,
+        model,
+        deviceTypeKey,
+        deviceTypeName,
+        name
+      ]
           .whereType<String>()
-          .map(StorefrontProduct.normalize)
-          .map((key) => StorefrontProduct.aliases[key] ?? key);
+          .map(StorefrontProduct.identityKey)
+          .where((key) => key.isNotEmpty);
 
   String? get appearanceKey {
     if (themeKey != null) return themeKey;

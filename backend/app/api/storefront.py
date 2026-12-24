@@ -20,8 +20,8 @@ _cached_catalog = None
 _next_refresh = 0.0
 _SKU = re.compile(r"[a-z0-9-]{1,64}")
 _FIXED_PHOTOS = {
-    "custom-plaque": "custom-plaque-front",
-    **{sku: f"{sku}-photo" for sku in (
+    "custom-plaque": "/themes/birthday.webp",
+    **{sku: f"/product-media/{sku}-photo.webp" for sku in (
         "pip-bunny", "dozy-bear", "pip-blossom", "prism-tower",
         "pulse-bars", "fold-vase", "color-quest", "pattern-stack",
     )},
@@ -67,7 +67,7 @@ def normalize_catalog(origin, products):
             None,
         ) if isinstance(images, list) else None
         if not photo and sku in _FIXED_PHOTOS:
-            photo = urljoin(origin, f"/product-media/{_FIXED_PHOTOS[sku]}.webp")
+            photo = urljoin(origin, _FIXED_PHOTOS[sku])
         result[sku] = {
             "sku": sku,
             "name": name[:120],

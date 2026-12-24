@@ -14,12 +14,15 @@ class DevicePicture extends StatelessWidget {
     final product = context.watch<AppState?>()?.storefrontProduct(device);
     final slug = product?.sku ??
         device.storefrontIdentities
-            .where(StorefrontProduct.photos.containsKey)
+            .where((sku) => StorefrontProduct.photoAsset(sku) != null)
             .firstOrNull;
-    final photo = StorefrontProduct.photos[slug];
+    final photo = StorefrontProduct.photoAsset(slug);
+    final alignment =
+        slug == 'custom-plaque' ? const Alignment(.70, 0) : Alignment.topCenter;
     final fallback = photo == null
         ? _legacyPicture()
-        : Image.asset('assets/storefront/products/$photo.webp',
+        : Image.asset(photo,
+            alignment: alignment,
             fit: BoxFit.cover,
             width: double.infinity,
             semanticLabel: product?.name ?? device.catalogName);
@@ -27,6 +30,7 @@ class DevicePicture extends StatelessWidget {
     if (remoteImage == null) return fallback;
     return Image.network(
       remoteImage.toString(),
+      alignment: alignment,
       fit: BoxFit.cover,
       width: double.infinity,
       semanticLabel: product!.name,

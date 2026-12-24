@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:lily_mobile/main.dart';
 import 'package:lily_mobile/screens/discover_screen.dart';
+import 'package:lily_mobile/screens/storefront_view.dart';
 import 'package:lily_mobile/models/device.dart';
 import 'package:lily_mobile/models/home.dart';
 import 'package:lily_mobile/state/app_state.dart';
@@ -58,10 +59,17 @@ void main() {
         ChangeNotifierProvider.value(value: state, child: const LilyApp()),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(LilyLogo), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byType(AppBar), matching: find.byType(LilyLogo)),
+          findsOneWidget);
       expect(find.text('Kid Friendly'), findsOneWidget);
       expect(find.text('My devices'), findsOneWidget);
-      expect(find.text('Discover more'), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byType(NavigationBar),
+              matching: find.text('Discover more')),
+          findsOneWidget);
       expect(find.byTooltip('Home configuration'), findsOneWidget);
       expect(find.byTooltip('Connected'), findsOneWidget);
       expect(find.byTooltip('Disconnected'), findsOneWidget);
@@ -79,9 +87,11 @@ void main() {
       );
       expect(towerImage, findsOneWidget);
       expect(tester.getSize(cards.first), tester.getSize(cards.last));
-      await tester.tap(
-        find.text('A long name for the gaming light beside the desk'),
-      );
+      final towerTitle =
+          find.text('A long name for the gaming light beside the desk');
+      await tester.ensureVisible(towerTitle);
+      await tester.pumpAndSettle();
+      await tester.tap(towerTitle);
       await tester.pumpAndSettle();
       expect(state.theme, LilyTheme.gaming);
       await tester.pageBack();
@@ -99,7 +109,8 @@ void main() {
     state.api.token = 'test-session';
     await tester.pumpWidget(
         ChangeNotifierProvider.value(value: state, child: const LilyApp()));
-    final discover = find.text('Discover more');
+    final discover = find.descendant(
+        of: find.byType(NavigationBar), matching: find.text('Discover more'));
     expect(tester.getCenter(discover).dx,
         greaterThan(tester.getCenter(find.text('Profile')).dx));
     await tester.tap(discover);
@@ -109,6 +120,51 @@ void main() {
     expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
         4);
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+  });
+
+  testWidgets('Devices footer opens the entire LAN storefront', (tester) async {
+    tester.view.physicalSize = const Size(390, 580);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final state = AppState();
+    state.api.token = 'test-session';
+    state.devices = [
+      Device.fromJson(
+          {'id': 1, 'serial_number': 'PIP', 'name': 'Pip Bunny Lamp'}),
+      Device.fromJson({'id': 2, 'serial_number': 'DOZY', 'name': 'Dozy Bear'}),
+    ];
+    await tester.pumpWidget(
+        ChangeNotifierProvider.value(value: state, child: const LilyApp()));
+    await tester.pumpAndSettle();
+    for (final (index, photo) in [(0, 'pip-bunny'), (1, 'dozy-bear')]) {
+      final card = find.byType(DeviceCard).at(index);
+      expect(
+          find.descendant(
+              of: card,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Image &&
+                    widget.image is AssetImage &&
+                    (widget.image as AssetImage)
+                        .assetName
+                        .endsWith('/$photo-photo.webp'),
+              )),
+          findsOneWidget);
+    }
+    final footer = find.byKey(const ValueKey('discover-more-footer'));
+    await tester.scrollUntilVisible(footer, 100);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: footer, matching: find.byType(LilyLogo)),
+        findsOneWidget);
+    await tester.tap(footer);
+    await tester.pumpAndSettle();
+    expect(find.byType(DiscoverScreen), findsOneWidget);
+    final view = tester.widget<StorefrontView>(find.byType(StorefrontView));
+    expect(view.uri.origin, 'http://192.168.1.28:8080');
+    expect(view.uri.path, '/');
     await tester.pumpWidget(const SizedBox());
     state.dispose();
   });

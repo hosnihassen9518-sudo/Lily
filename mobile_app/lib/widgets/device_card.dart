@@ -113,9 +113,8 @@ class _DeviceCardState extends State<DeviceCard> {
           children: [
             Stack(
               children: [
-                SizedBox(
-                  width: double.infinity,
-                  height: 118,
+                AspectRatio(
+                  aspectRatio: 1.10,
                   child: DevicePicture(device: device),
                 ),
                 Positioned(

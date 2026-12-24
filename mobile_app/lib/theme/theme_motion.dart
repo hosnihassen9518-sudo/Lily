@@ -73,9 +73,15 @@ class _GamingMotion extends InheritedWidget {
 }
 
 class RgbOutline extends StatelessWidget {
-  const RgbOutline({super.key, this.radius = 24, required this.child});
+  const RgbOutline({
+    super.key,
+    this.radius = 24,
+    this.borderRadius,
+    required this.child,
+  });
 
   final double radius;
+  final BorderRadius? borderRadius;
   final Widget child;
 
   static Widget button(
@@ -92,22 +98,23 @@ class RgbOutline extends StatelessWidget {
     return phase == null
         ? child
         : CustomPaint(
-            foregroundPainter: _RgbPainter(phase, radius),
+            foregroundPainter: _RgbPainter(
+                phase, borderRadius ?? BorderRadius.circular(radius)),
             child: child,
           );
   }
 }
 
 class _RgbPainter extends CustomPainter {
-  _RgbPainter(this.phase, this.radius) : super(repaint: phase);
+  _RgbPainter(this.phase, this.borderRadius) : super(repaint: phase);
   final Animation<double> phase;
-  final double radius;
+  final BorderRadius borderRadius;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width < 5 || size.height < 5) return;
     final rect = (Offset.zero & size).deflate(1.5);
-    final shape = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    final shape = borderRadius.toRRect(rect);
     final shader = SweepGradient(
       transform: GradientRotation(2 * math.pi * phase.value),
       colors: const [
@@ -129,7 +136,7 @@ class _RgbPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RgbPainter oldDelegate) =>
-      oldDelegate.phase != phase || oldDelegate.radius != radius;
+      oldDelegate.phase != phase || oldDelegate.borderRadius != borderRadius;
 }
 
 class _ConfettiPainter extends CustomPainter {

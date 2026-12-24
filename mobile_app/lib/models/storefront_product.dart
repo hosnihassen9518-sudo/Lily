@@ -27,16 +27,27 @@ class StorefrontProduct {
     'prism-tower': 'prism-tower-photo',
     'pulse-bars': 'pulse-bars-photo',
     'fold-vase': 'fold-vase-photo',
-    'custom-plaque': 'custom-plaque-front',
     'color-quest': 'color-quest-photo',
     'pattern-stack': 'pattern-stack-photo',
   };
+
+  static String? photoAsset(String? sku) {
+    if (sku == 'custom-plaque') return 'assets/storefront/themes/birthday.webp';
+    final photo = photos[sku];
+    return photo == null ? null : 'assets/storefront/products/$photo.webp';
+  }
+
+  static String identityKey(String value) {
+    final key = normalize(value);
+    return aliases[key] ?? key;
+  }
 
   static String normalize(String value) =>
       value.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-');
 
   static const aliases = {
     'pip-bunny-lamp': 'pip-bunny',
+    'dozy-bear-lamp': 'dozy-bear',
     'pip-blossom-lamp': 'pip-blossom',
     'prism-rgb-tower': 'prism-tower',
     'pulse-rgb-light-bars': 'pulse-bars',
