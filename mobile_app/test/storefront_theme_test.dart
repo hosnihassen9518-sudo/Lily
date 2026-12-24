@@ -68,6 +68,16 @@ void main() {
       expect(find.byTooltip('No music loaded'), findsOneWidget);
       final cards = find.byType(DeviceCard);
       expect(cards, findsNWidgets(2));
+      final towerImage = find.descendant(
+        of: cards.last,
+        matching: find.byWidgetPredicate((widget) =>
+            widget is Image &&
+            widget.image is AssetImage &&
+            (widget.image as AssetImage)
+                .assetName
+                .endsWith('/prism-tower-photo.webp')),
+      );
+      expect(towerImage, findsOneWidget);
       expect(tester.getSize(cards.first), tester.getSize(cards.last));
       await tester.tap(
         find.text('A long name for the gaming light beside the desk'),

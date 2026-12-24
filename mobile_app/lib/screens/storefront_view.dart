@@ -27,6 +27,7 @@ class _StorefrontViewState extends State<StorefrontView> {
         onNavigationRequest: (request) {
           final destination = Uri.tryParse(request.url);
           final permitted = destination != null &&
+              destination.hasAuthority &&
               destination.userInfo.isEmpty &&
               (destination.scheme == 'https' ||
                   (destination.scheme == 'http' &&
@@ -36,19 +37,19 @@ class _StorefrontViewState extends State<StorefrontView> {
               : NavigationDecision.prevent;
         },
         onPageStarted: (_) {
-          if (mounted)
-            setState(() {
-              _loading = true;
-              _failed = false;
-            });
+          if (!mounted) return;
+          setState(() {
+            _loading = true;
+            _failed = false;
+          });
         },
         onPageFinished: (_) async {
           final canGoBack = await _controller!.canGoBack();
-          if (mounted)
-            setState(() {
-              _loading = false;
-              _canGoBack = canGoBack;
-            });
+          if (!mounted) return;
+          setState(() {
+            _loading = false;
+            _canGoBack = canGoBack;
+          });
         },
         onWebResourceError: (error) {
           if (mounted && error.isForMainFrame == true) {

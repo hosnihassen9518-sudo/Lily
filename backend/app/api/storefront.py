@@ -4,7 +4,6 @@ import json
 import re
 from threading import Lock
 from time import monotonic
-from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
@@ -37,7 +36,10 @@ class NoRedirect(HTTPRedirectHandler):
 def public_image(origin, path):
     if not isinstance(path, str) or not path or "\\" in path:
         return None
-    parts = urlsplit(path)
+    try:
+        parts = urlsplit(path)
+    except ValueError:
+        return None
     if path.startswith("/") and not path.startswith("//"):
         return urljoin(origin, path)
     if parts.scheme == "https" and parts.hostname and not parts.username and not parts.password:
@@ -91,7 +93,7 @@ def storefront_catalog():
                     raise ValueError("Storefront catalog is too large")
                 _cached_catalog = normalize_catalog(origin, json.loads(body))
                 _next_refresh = monotonic() + CACHE_SECONDS
-            except (OSError, URLError, ValueError):
+            except (OSError, ValueError):
                 _next_refresh = monotonic() + 10
         if _cached_catalog is None:
             raise HTTPException(503, "The storefront catalog is unavailable")

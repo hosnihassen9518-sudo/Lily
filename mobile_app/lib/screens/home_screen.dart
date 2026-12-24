@@ -33,7 +33,11 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     timer = Timer.periodic(
       const Duration(seconds: 15),
-      (_) => context.read<AppState>().refresh().catchError((Object _) {}),
+      (timer) {
+        final state = context.read<AppState>();
+        if (timer.tick % 4 == 0) unawaited(state.refreshStorefront());
+        unawaited(state.refresh().catchError((Object _) {}));
+      },
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(context.read<AppState>().refreshStorefront());
@@ -378,10 +382,23 @@ class _HomeScreenState extends State<HomeScreen> {
           decoration: BoxDecoration(gradient: theme.header),
         ));
 
+    Widget themeMenu() => PopupMenuButton<String>(
+          tooltip: 'Choose app theme',
+          icon: const Icon(Icons.palette_outlined),
+          enabled: !_savingTheme,
+          onSelected: _changeTheme,
+          itemBuilder: (context) => [
+            const PopupMenuItem(value: 'automatic', child: Text('Automatic')),
+            for (final option in LilyTheme.values)
+              PopupMenuItem(value: option.name, child: Text(option.label)),
+          ],
+        );
+
     if (kIsWeb && MediaQuery.sizeOf(context).width >= 700) {
       return Scaffold(
         appBar:
             AppBar(title: const LilyLogo(), flexibleSpace: header(), actions: [
+          if (index == 0) themeMenu(),
           IconButton(
               tooltip: 'Home-screen widgets',
               icon: const Icon(Icons.widgets_outlined),
@@ -436,6 +453,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       appBar:
           AppBar(title: const LilyLogo(), flexibleSpace: header(), actions: [
+        if (index == 0) themeMenu(),
         IconButton(
             tooltip: 'Home configuration',
             icon: const Icon(Icons.home_work_outlined),

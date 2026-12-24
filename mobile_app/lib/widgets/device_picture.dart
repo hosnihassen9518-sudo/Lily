@@ -30,6 +30,8 @@ class DevicePicture extends StatelessWidget {
       fit: BoxFit.cover,
       width: double.infinity,
       semanticLabel: product!.name,
+      frameBuilder: (context, child, frame, synchronous) =>
+          frame == null ? fallback : child,
       errorBuilder: (_, error, stackTrace) => fallback,
     );
   }

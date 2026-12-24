@@ -101,3 +101,20 @@ dart run tool/generate_launcher_icons.dart
 The generation wrapper preserves the existing Xcode configuration because the icon generator also rewrites unrelated asset-symbol settings.
 
 The branding update is version 0.8.1 (build 6). Package/bundle identifiers remain the existing values so the display-name change can be installed as an update with the same signing key.
+
+## Discover more and the storefront catalog
+
+Discover more opens the configured storefront inside the Android and iOS app.
+The default is `http://192.168.1.104:8080`. Use the same Wi-Fi or LAN as the
+storefront server. Builds can use a different address with
+`--dart-define=STOREFRONT_URL=https://store.example.com`.
+
+For the portal and device photos, deploy the Lily backend with
+`STOREFRONT_BASE_URL` set to the same storefront. **Models & features →
+Storefront catalog** reads the live products. Link a product in a hardware
+model's **Device picture** setting or use **Create linked model** and fill in
+the product's actual firmware target and capabilities. The SKU keeps photos
+linked as the storefront changes.
+
+The Lily Test APK installs as a separate Android app. The normal release APK
+uses the existing signing identity.
