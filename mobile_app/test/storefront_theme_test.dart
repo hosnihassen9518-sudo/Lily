@@ -103,23 +103,38 @@ void main() {
     });
   }
 
-  testWidgets('Discover more is the tab to the right of Profile',
+  testWidgets('Discover more precedes Profile and hides the app header',
       (tester) async {
+    tester.view.physicalSize = const Size(390, 750);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
     final state = AppState();
     state.api.token = 'test-session';
     await tester.pumpWidget(
         ChangeNotifierProvider.value(value: state, child: const LilyApp()));
     final discover = find.descendant(
         of: find.byType(NavigationBar), matching: find.text('Discover more'));
-    expect(tester.getCenter(discover).dx,
-        greaterThan(tester.getCenter(find.text('Profile')).dx));
+    final profile = find.descendant(
+        of: find.byType(NavigationBar), matching: find.text('Profile'));
+    final navigation = find.byType(NavigationBar);
+    expect(
+        tester.getCenter(discover).dx, lessThan(tester.getCenter(profile).dx));
+    expect(find.byType(AppBar), findsOneWidget);
     await tester.tap(discover);
     await tester.pumpAndSettle();
     expect(find.byType(DiscoverScreen), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
     expect(find.text('My devices'), findsNothing);
-    expect(
-        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        4);
+    expect(tester.getTopLeft(find.byType(StorefrontView)).dy, 24);
+    expect(tester.widget<NavigationBar>(navigation).selectedIndex, 3);
+    await tester.tap(profile);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.byType(DiscoverScreen), findsNothing);
+    expect(tester.widget<NavigationBar>(navigation).selectedIndex, 4);
     await tester.pumpWidget(const SizedBox());
     state.dispose();
   });

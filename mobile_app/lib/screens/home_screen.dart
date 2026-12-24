@@ -15,6 +15,8 @@ import 'music_screen.dart';
 import 'widget_settings_screen.dart';
 import 'pair_device_screen.dart';
 
+enum _HomeTab { devices, homes, music, discover, profile }
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -24,8 +26,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   Timer? timer;
-  static const discoverIndex = 4;
-  int index = 0;
+  _HomeTab _tab = _HomeTab.devices;
   bool _visitedStore = false;
 
   @override
@@ -189,7 +190,7 @@ class _HomeScreenState extends State<HomeScreen> {
           decoration: BoxDecoration(gradient: theme.header),
           child: InkWell(
             key: const ValueKey('discover-more-footer'),
-            onTap: () => _selectDestination(discoverIndex),
+            onTap: () => _selectTab(_HomeTab.discover),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
               child: Row(children: [
@@ -329,7 +330,7 @@ class _HomeScreenState extends State<HomeScreen> {
         MaterialPageRoute(builder: (_) => const PairDeviceScreen()));
     if (!mounted) return;
     if (added == true) {
-      setState(() => index = 0);
+      _selectTab(_HomeTab.devices);
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Device added successfully')));
     }
@@ -380,29 +381,32 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _selectDestination(int value) => setState(() {
-        index = value;
-        if (value == discoverIndex) _visitedStore = true;
+  void _selectTab(_HomeTab tab) => setState(() {
+        _tab = tab;
+        if (tab == _HomeTab.discover) _visitedStore = true;
       });
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      _devicesPage(context),
-      const HomeManagementScreen(),
-      const MusicScreen(),
-      _accountPage(context),
-    ];
-
+    final page = switch (_tab) {
+      _HomeTab.devices => _devicesPage(context),
+      _HomeTab.homes => const HomeManagementScreen(),
+      _HomeTab.music => const MusicScreen(),
+      _HomeTab.discover => null,
+      _HomeTab.profile => _accountPage(context),
+    };
     final theme = context.watch<AppState>().theme;
-    final browsing = index == discoverIndex;
+    final browsing = _tab == _HomeTab.discover;
     final body = Stack(fit: StackFit.expand, children: [
-      if (!browsing) pages[index],
+      if (page != null) page,
       if (_visitedStore)
         Offstage(
             key: const ValueKey("storefront"),
             offstage: !browsing,
-            child: DiscoverScreen(theme: theme, active: browsing)),
+            child: SafeArea(
+              bottom: false,
+              child: DiscoverScreen(theme: theme, active: browsing),
+            )),
     ]);
     const headerRadius = BorderRadius.vertical(bottom: Radius.circular(20));
     const navRadius = BorderRadius.all(Radius.circular(22));
@@ -425,37 +429,44 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         );
 
-    if (kIsWeb && MediaQuery.sizeOf(context).width >= 700) {
-      return Scaffold(
-        appBar: AppBar(
+    final wide = kIsWeb && MediaQuery.sizeOf(context).width >= 700;
+    final appBar = browsing
+        ? null
+        : AppBar(
             title: const LilyLogo(),
             shape: const RoundedRectangleBorder(borderRadius: headerRadius),
             clipBehavior: Clip.antiAlias,
             flexibleSpace: header(),
             actions: [
-              if (index == 0) themeMenu(),
-              IconButton(
-                  tooltip: 'Home-screen widgets',
-                  icon: const Icon(Icons.widgets_outlined),
-                  onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const WidgetSettingsScreen()))),
-              IconButton(
-                  tooltip: 'Home configuration',
-                  icon: const Icon(Icons.home_work_outlined),
-                  onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const HomeManagementScreen()))),
-              const BackendSettingsButton()
-            ]),
+                if (_tab == _HomeTab.devices) themeMenu(),
+                if (wide)
+                  IconButton(
+                      tooltip: 'Home-screen widgets',
+                      icon: const Icon(Icons.widgets_outlined),
+                      onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const WidgetSettingsScreen()))),
+                IconButton(
+                    tooltip: 'Home configuration',
+                    icon: const Icon(Icons.home_work_outlined),
+                    onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const HomeManagementScreen()))),
+                const BackendSettingsButton()
+              ]);
+    void selectDestination(int index) => _selectTab(_HomeTab.values[index]);
+
+    if (wide) {
+      return Scaffold(
+        appBar: appBar,
         body: Row(
           children: [
             NavigationRail(
               extended: MediaQuery.sizeOf(context).width > 1050,
-              selectedIndex: index,
-              onDestinationSelected: _selectDestination,
+              selectedIndex: _tab.index,
+              onDestinationSelected: selectDestination,
               destinations: const [
                 NavigationRailDestination(
                     icon: Icon(Icons.devices_outlined),
@@ -470,12 +481,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     selectedIcon: Icon(Icons.library_music),
                     label: Text('Music')),
                 NavigationRailDestination(
+                    icon: Icon(Icons.storefront_outlined),
+                    label: Text('Discover more')),
+                NavigationRailDestination(
                     icon: Icon(Icons.person_outline),
                     selectedIcon: Icon(Icons.person),
                     label: Text('Profile')),
-                NavigationRailDestination(
-                    icon: Icon(Icons.storefront_outlined),
-                    label: Text('Discover more')),
               ],
             ),
             const VerticalDivider(width: 1),
@@ -486,22 +497,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
-          title: const LilyLogo(),
-          shape: const RoundedRectangleBorder(borderRadius: headerRadius),
-          clipBehavior: Clip.antiAlias,
-          flexibleSpace: header(),
-          actions: [
-            if (index == 0) themeMenu(),
-            IconButton(
-                tooltip: 'Home configuration',
-                icon: const Icon(Icons.home_work_outlined),
-                onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const HomeManagementScreen()))),
-            const BackendSettingsButton()
-          ]),
+      appBar: appBar,
       body: body,
       bottomNavigationBar: SafeArea(
         top: false,
@@ -513,8 +509,8 @@ class _HomeScreenState extends State<HomeScreen> {
             child: NavigationBar(
               height:
                   80 + (MediaQuery.textScalerOf(context).scale(14) - 14) * 3,
-              selectedIndex: index,
-              onDestinationSelected: _selectDestination,
+              selectedIndex: _tab.index,
+              onDestinationSelected: selectDestination,
               destinations: const [
                 NavigationDestination(
                     icon: Icon(Icons.devices_outlined),
@@ -529,13 +525,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     selectedIcon: Icon(Icons.library_music),
                     label: 'Music'),
                 NavigationDestination(
-                    icon: Icon(Icons.person_outline),
-                    selectedIcon: Icon(Icons.person),
-                    label: 'Profile'),
-                NavigationDestination(
                     icon: Icon(Icons.storefront_outlined),
                     selectedIcon: Icon(Icons.storefront),
                     label: 'Discover more'),
+                NavigationDestination(
+                    icon: Icon(Icons.person_outline),
+                    selectedIcon: Icon(Icons.person),
+                    label: 'Profile'),
               ],
             ),
           ),
