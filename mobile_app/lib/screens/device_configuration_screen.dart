@@ -1,9 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../models/device.dart';
 import '../state/app_state.dart';
 import '../widgets/device_status_badge.dart';
+import '../widgets/rename_device.dart';
 import 'device_management_screen.dart';
 
 class DeviceConfigurationScreen extends StatefulWidget {
@@ -27,36 +27,6 @@ class _DeviceConfigurationScreenState extends State<DeviceConfigurationScreen> {
     }
   }
 
-  Future<void> _renameDevice(Device d) async {
-    final controller = TextEditingController(text: d.displayName);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Rename device'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 120,
-          decoration: const InputDecoration(labelText: 'Device name'),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              final value = controller.text.trim();
-              if (value.isNotEmpty) Navigator.pop(dialogContext, value);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (name == null || name == d.displayName) return;
-    await _run(() => context.read<AppState>().api.renameDevice(d.id, name));
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -73,7 +43,7 @@ class _DeviceConfigurationScreenState extends State<DeviceConfigurationScreen> {
               title: Text(d.displayName),
               subtitle: const Text('Rename device'),
               trailing: const Icon(Icons.edit),
-              onTap: () => _renameDevice(d)),
+              onTap: () => renameDevice(context, d)),
           const Text('Information',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           Card(

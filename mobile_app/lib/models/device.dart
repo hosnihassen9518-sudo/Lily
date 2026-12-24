@@ -4,6 +4,7 @@ class Device {
   final String serial;
   final String? name;
   final String model;
+  final String? modelKey;
   final String status;
   final bool online;
   final DateTime? lastSeen;
@@ -32,6 +33,7 @@ class Device {
     required this.serial,
     required this.name,
     required this.model,
+    this.modelKey,
     required this.status,
     required this.online,
     required this.lastSeen,
@@ -67,6 +69,7 @@ class Device {
       serial: json['serial_number'] as String,
       name: json['name'] as String?,
       model: json['model'] as String? ?? 'LILY-V1',
+      modelKey: smart['model_key']?.toString(),
       status: json['status'] as String? ?? 'OFFLINE',
       online: json['status'] == 'RESET_PENDING'
           ? false
@@ -128,6 +131,7 @@ class Device {
           'volume': volume
         },
         'smart_home': {
+          'model_key': modelKey,
           'home_id': homeId,
           'room_id': roomId,
           'device_type_id': deviceTypeId,

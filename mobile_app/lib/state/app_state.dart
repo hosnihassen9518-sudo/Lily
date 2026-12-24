@@ -8,6 +8,7 @@ import '../models/home.dart';
 import '../services/api_service.dart';
 import '../services/widget_sync.dart';
 import '../models/backend_settings.dart';
+import '../theme/lily_theme.dart';
 
 class AppState extends ChangeNotifier {
   AppState({ApiService? api, WidgetPlatform? widgetPlatform})
@@ -15,6 +16,7 @@ class AppState extends ChangeNotifier {
     widgets = WidgetSync(this.api, platform: widgetPlatform);
     this.api.onSessionInvalidated = () {
       _sessionRevision++;
+      _selectedDeviceId = null;
       profile = null;
       devices = [];
       music = [];
@@ -143,10 +145,38 @@ class AppState extends ChangeNotifier {
   List<LilyHome> homes = [];
   List<LilyRoom> rooms = [];
 
+  static const _themePreferenceKey = 'storefront_theme';
+  LilyTheme? _themePreference;
+  LilyTheme? get themePreference => _themePreference;
+  int? _selectedDeviceId;
+  Device? get selectedDevice =>
+      devices.where((device) => device.id == _selectedDeviceId).firstOrNull ??
+      devices.firstOrNull;
+  LilyTheme get theme =>
+      _themePreference ?? LilyTheme.forDevice(selectedDevice);
+
+  void selectDevice(int id) {
+    if (_selectedDeviceId == id) return;
+    _selectedDeviceId = id;
+    notifyListeners();
+  }
+
+  Future<void> setThemePreference(LilyTheme? theme) async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = theme == null
+        ? await prefs.remove(_themePreferenceKey)
+        : await prefs.setString(_themePreferenceKey, theme.name);
+    if (!saved) throw StateError('Could not save your theme.');
+    _themePreference = theme;
+    notifyListeners();
+  }
+
   bool get authenticated => api.token != null;
 
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
+    _themePreference =
+        LilyTheme.fromPreference(prefs.getString(_themePreferenceKey));
     final savedUrl = prefs.getString('backend_base_url');
     if (savedUrl != null) {
       try {
@@ -240,6 +270,7 @@ class AppState extends ChangeNotifier {
     await widgets.clear();
     await api.logoutSession();
     api.token = null;
+    _selectedDeviceId = null;
     profile = null;
     devices = [];
     music = [];

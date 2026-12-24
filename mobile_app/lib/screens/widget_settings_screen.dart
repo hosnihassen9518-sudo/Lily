@@ -22,8 +22,8 @@ class _WidgetSettingsScreenState extends State<WidgetSettingsScreen> {
           const SizedBox(height: 16),
           ClipRRect(
               borderRadius: BorderRadius.circular(24),
-              child: Image.asset('assets/branding/lily_cloud.png',
-                  height: 140, fit: BoxFit.cover)),
+              child:
+                  Image.asset(lilyBrandMark, height: 140, fit: BoxFit.cover)),
           const SizedBox(height: 16),
           const Text(
               'See your devices and switch them on or off without opening Lily. Offline devices and devices waiting for reset cannot be controlled.'),

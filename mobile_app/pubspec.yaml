@@ -17,6 +17,7 @@ dependencies:
   flutter_reactive_ble: ^5.6.0
   permission_handler: ^12.0.1
   file_picker: ^8.1.2
+  url_launcher: ^6.3.2
 
 dev_dependencies:
   flutter_test:
@@ -27,4 +28,15 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/branding/lily_cloud.png
+
+    - assets/storefront/brand-mark.png
+    - assets/storefront/themes/
+    - assets/storefront/features/
+    - assets/storefront/features/icons/
+    - assets/storefront/fonts/LICENSE-Liberation.txt
+  fonts:
+    - family: Liberation Sans
+      fonts:
+        - asset: assets/storefront/fonts/LiberationSans-Regular.ttf
+        - asset: assets/storefront/fonts/LiberationSans-Bold.ttf
+          weight: 700

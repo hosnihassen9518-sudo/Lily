@@ -93,7 +93,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
                   height: 12,
                   decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: d.online ? Colors.green : Colors.red)))
+                      color: d.online ? Colors.green : Colors.orange)))
         ]),
       ),
       body: ListView(

@@ -76,10 +76,9 @@ class _AuthScreenState extends State<AuthScreen> {
               shrinkWrap: true,
               children: [
                 Center(
-                    child: ClipRRect(
-                        borderRadius: BorderRadius.circular(32),
-                        child: Image.asset('assets/branding/lily_cloud.png',
-                            width: 140, height: 140))),
+                  child: Image.asset(lilyBrandMark,
+                      width: 96, height: 96, excludeFromSemantics: true),
+                ),
                 const SizedBox(height: 24),
                 Text(
                   registerMode ? 'Create your Lily account' : 'Welcome to Lily',
