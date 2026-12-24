@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
 import 'state/app_state.dart';
-import 'theme/lily_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,7 +28,7 @@ class LilyApp extends StatelessWidget {
     return MaterialApp(
       title: 'Lily',
       debugShowCheckedModeBanner: false,
-      theme: LilyTheme.forAppearance(state.appearance),
+      theme: state.theme.data,
       home: state.authenticated ? const HomeScreen() : const AuthScreen(),
     );
   }

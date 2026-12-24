@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../models/device.dart';
 import '../models/lily_appearance.dart';
 import '../models/music_track.dart';
@@ -9,13 +11,15 @@ import '../models/home.dart';
 import '../services/api_service.dart';
 import '../services/widget_sync.dart';
 import '../models/backend_settings.dart';
+import '../theme/lily_theme.dart';
 
 class AppState extends ChangeNotifier {
   AppState({ApiService? api, WidgetPlatform? widgetPlatform})
-      : api = api ?? ApiService() {
+    : api = api ?? ApiService() {
     widgets = WidgetSync(this.api, platform: widgetPlatform);
     this.api.onSessionInvalidated = () {
       _sessionRevision++;
+      _selectedDeviceId = null;
       profile = null;
       _preferredAppearance = null;
       devices = [];
@@ -75,7 +79,8 @@ class AppState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     if (revision != _sessionRevision ||
         key != _appearancePreferenceKey ||
-        !availableAppearances.contains(value)) return;
+        !availableAppearances.contains(value))
+      return;
     if (!await prefs.setString(key, value.name)) {
       throw StateError('Could not save appearance.');
     }
@@ -124,20 +129,28 @@ class AppState extends ChangeNotifier {
           .map((h) => {'id': h.id, 'name': h.name, 'timezone': h.timezone})
           .toList(),
       'rooms': rooms
-          .map((r) =>
-              {'id': r.id, 'home_id': r.homeId, 'name': r.name, 'icon': r.icon})
+          .map(
+            (r) => {
+              'id': r.id,
+              'home_id': r.homeId,
+              'name': r.name,
+              'icon': r.icon,
+            },
+          )
           .toList(),
       'music': music
-          .map((m) => {
-                'id': m.id,
-                'title': m.title,
-                'description': m.description,
-                'filename': m.filename,
-                'filesize': m.filesize,
-                'checksum_sha256': m.checksum,
-                'is_private': m.isPrivate
-              })
-          .toList()
+          .map(
+            (m) => {
+              'id': m.id,
+              'title': m.title,
+              'description': m.description,
+              'filename': m.filename,
+              'filesize': m.filesize,
+              'checksum_sha256': m.checksum,
+              'is_private': m.isPrivate,
+            },
+          )
+          .toList(),
     };
     final next = _cacheTail.then((_) async {
       if (rev != _sessionRevision || identity == null || !authenticated) return;
@@ -154,14 +167,18 @@ class AppState extends ChangeNotifier {
     try {
       final data = jsonDecode(saved) as Map;
       if (data['server'] != api.baseUrl ||
-          data['session'] != api.sessionIdentity) return;
+          data['session'] != api.sessionIdentity)
+        return;
       final restored = (data['devices'] as List)
-          .map((d) => Device.fromJson({
-                ...Map<String, dynamic>.from(d),
-                'online': false,
-                'status':
-                    d['status'] == 'RESET_PENDING' ? 'RESET_PENDING' : 'OFFLINE'
-              }))
+          .map(
+            (d) => Device.fromJson({
+              ...Map<String, dynamic>.from(d),
+              'online': false,
+              'status': d['status'] == 'RESET_PENDING'
+                  ? 'RESET_PENDING'
+                  : 'OFFLINE',
+            }),
+          )
           .toList();
       final restoredHomes = (data['homes'] as List)
           .map((h) => LilyHome.fromJson(Map<String, dynamic>.from(h)))
@@ -178,7 +195,9 @@ class AppState extends ChangeNotifier {
       rooms = restoredRooms;
       music = restoredMusic;
       offline = true;
-    } catch (_) {/* Corrupt cached data does not invalidate secure login. */}
+    } catch (_) {
+      /* Corrupt cached data does not invalidate secure login. */
+    }
   }
 
   bool initialized = false;
@@ -190,10 +209,45 @@ class AppState extends ChangeNotifier {
   List<LilyHome> homes = [];
   List<LilyRoom> rooms = [];
 
+  static const _themePreferenceKey = 'storefront_theme';
+  String? _storefrontThemePreference;
+  LilyTheme? get themePreference {
+    if (_storefrontThemePreference != null) {
+      return LilyTheme.fromPreference(_storefrontThemePreference);
+    }
+    // Preserve a previously saved account-level choice until explicitly changed.
+    final legacy = LilyTheme.fromPreference(_preferredAppearance);
+    return availableAppearances.any((value) => value.name == legacy?.name)
+        ? legacy
+        : null;
+  }
+
+  int? _selectedDeviceId;
+  Device? get selectedDevice =>
+      devices.where((device) => device.id == _selectedDeviceId).firstOrNull ??
+      devices.firstOrNull;
+  LilyTheme get theme => themePreference ?? LilyTheme.forDevice(selectedDevice);
+
+  void selectDevice(int id) {
+    if (_selectedDeviceId == id) return;
+    _selectedDeviceId = id;
+    notifyListeners();
+  }
+
+  Future<void> setThemePreference(LilyTheme? theme) async {
+    final prefs = await SharedPreferences.getInstance();
+    final preference = theme?.name ?? 'automatic';
+    final saved = await prefs.setString(_themePreferenceKey, preference);
+    if (!saved) throw StateError('Could not save your theme.');
+    _storefrontThemePreference = preference;
+    notifyListeners();
+  }
+
   bool get authenticated => api.token != null;
 
   Future<void> initialize() async {
     final prefs = await SharedPreferences.getInstance();
+    _storefrontThemePreference = prefs.getString(_themePreferenceKey);
     final savedUrl = prefs.getString('backend_base_url');
     if (savedUrl != null) {
       try {
@@ -271,8 +325,12 @@ class AppState extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      final token =
-          await api.registerMobile(email, password, firstName, lastName);
+      final token = await api.registerMobile(
+        email,
+        password,
+        firstName,
+        lastName,
+      );
       await _storeToken(token);
       profile = await api.me();
       _loadAppearance(await SharedPreferences.getInstance());
@@ -291,6 +349,7 @@ class AppState extends ChangeNotifier {
     await widgets.clear();
     await api.logoutSession();
     api.token = null;
+    _selectedDeviceId = null;
     profile = null;
     _preferredAppearance = null;
     devices = [];
@@ -346,12 +405,15 @@ class AppState extends ChangeNotifier {
       } else {
         offline = true;
         devices = devices
-            .map((d) => Device.fromJson({
-                  ...d.toJson(),
-                  'online': false,
-                  'status':
-                      d.status == 'RESET_PENDING' ? 'RESET_PENDING' : 'OFFLINE'
-                }))
+            .map(
+              (d) => Device.fromJson({
+                ...d.toJson(),
+                'online': false,
+                'status': d.status == 'RESET_PENDING'
+                    ? 'RESET_PENDING'
+                    : 'OFFLINE',
+              }),
+            )
             .toList();
         notifyListeners();
       }

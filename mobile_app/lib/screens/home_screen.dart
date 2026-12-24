@@ -2,13 +2,13 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/device.dart';
-import '../models/lily_appearance.dart';
 import '../state/app_state.dart';
+import '../theme/lily_theme.dart';
 import '../widgets/device_card.dart';
 import '../widgets/backend_settings_button.dart';
 import '../widgets/lily_logo.dart';
-import '../theme/lily_theme.dart';
 import 'home_management_screen.dart';
 import 'music_screen.dart';
 import 'widget_settings_screen.dart';
@@ -43,14 +43,25 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _deviceGrid(BuildContext context, List<Device> devices) {
     if (devices.isEmpty) return const SizedBox.shrink();
     return LayoutBuilder(builder: (context, constraints) {
-      final cardWidth = (constraints.maxWidth - 12) / 2;
+      const gap = 12.0;
+      final columns = ((constraints.maxWidth + gap) / (180 + gap))
+          .floor()
+          .clamp(constraints.maxWidth >= 280 ? 2 : 1, 5);
+      final cardWidth = (constraints.maxWidth - gap * (columns - 1)) / columns;
       return Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: devices
-              .map((d) =>
-                  SizedBox(width: cardWidth, child: DeviceCard(device: d)))
-              .toList());
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final device in devices)
+            SizedBox(
+              width: cardWidth,
+              child: DeviceCard(
+                key: ValueKey((device.id, device.generation)),
+                device: device,
+              ),
+            ),
+        ],
+      );
     });
   }
 
@@ -74,8 +85,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ?.copyWith(fontWeight: FontWeight.w800))),
               const SizedBox(width: 8),
               Text('${devices.length}',
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                  style: TextStyle(color: Colors.grey.shade600)),
             ],
           ),
           const SizedBox(height: 10),
@@ -160,43 +170,62 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _header(BuildContext context) {
-    final gaming =
-        context.watch<AppState>().appearance == LilyAppearance.gaming;
-    final scheme = Theme.of(context).colorScheme;
+    final state = context.watch<AppState>();
+    final theme = state.theme;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-              gradient: LinearGradient(
-                  colors: gaming
-                      ? [scheme.secondaryContainer, scheme.tertiaryContainer]
-                      : [const Color(0xFFE6DDF8), LilyTheme.sky]),
-              borderRadius: BorderRadius.circular(24)),
-          child: Row(children: [
-            Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Text(gaming ? 'Your gaming setup' : 'A little everyday magic',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  if (!gaming)
-                    const Text('Lights, music, and cozy moments with Lily.')
-                ])),
-            const SizedBox(width: 12),
-            if (gaming)
-              Icon(Icons.sports_esports_outlined,
-                  size: 54, color: scheme.primary)
-            else
-              ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: Image.asset('assets/branding/lily_cloud.png',
-                      width: 76, height: 76, fit: BoxFit.cover))
-          ])),
-      if (context.watch<AppState>().offline) ...[
+        decoration: BoxDecoration(
+          color: theme.hero,
+          borderRadius: BorderRadius.circular(24),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Image.asset(theme.image,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.centerRight,
+                  excludeFromSemantics: true),
+            ),
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                  colors: [
+                    theme.hero,
+                    theme.hero.withValues(alpha: .93),
+                    theme.hero.withValues(alpha: 0)
+                  ],
+                  stops: const [0, .39, .87],
+                )),
+              ),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 140),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 155),
+                    child: Text(
+                      theme.label,
+                      style:
+                          Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                color: theme == LilyTheme.gaming
+                                    ? const Color(0xffeffffc)
+                                    : theme.ink,
+                                fontWeight: FontWeight.w800,
+                              ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      if (state.offline) ...[
         const SizedBox(height: 12),
         const Text('Showing saved configuration. Pull down to reconnect.')
       ],
@@ -217,13 +246,40 @@ class _HomeScreenState extends State<HomeScreen> {
     ]);
   }
 
-  Future<void> _changeAppearance(LilyAppearance appearance) async {
+  Future<void> _openStore() async {
+    final store = Uri.https('store.lily.hosnis.com');
     try {
-      await context.read<AppState>().selectAppearance(appearance);
+      if (await launchUrl(
+        store,
+        mode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.inAppBrowserView,
+      )) {
+        return;
+      }
+    } catch (_) {
+      // The launcher may be unavailable on this platform.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Could not open the Lily storefront.')),
+    );
+  }
+
+  bool _savingTheme = false;
+
+  Future<void> _changeTheme(String value) async {
+    if (_savingTheme) return;
+    setState(() => _savingTheme = true);
+    try {
+      await context
+          .read<AppState>()
+          .setThemePreference(LilyTheme.fromPreference(value));
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not save appearance.')));
+        const SnackBar(content: Text('Could not save your theme.')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingTheme = false);
     }
   }
 
@@ -246,23 +302,27 @@ class _HomeScreenState extends State<HomeScreen> {
         Text(state.profile?['email']?.toString() ?? '',
             style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 14),
-        if (state.availableAppearances.length > 1) ...[
-          Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: state.availableAppearances
-                .map((appearance) => ChoiceChip(
-                      label: Text(appearance.label),
-                      selected: appearance == state.appearance,
-                      onSelected: (selected) {
-                        if (selected) _changeAppearance(appearance);
-                      },
-                    ))
-                .toList(),
+        InputDecorator(
+          decoration: const InputDecoration(labelText: 'App theme'),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: state.themePreference?.name ?? 'automatic',
+              isExpanded: true,
+              onChanged: _savingTheme
+                  ? null
+                  : (value) {
+                      if (value != null) _changeTheme(value);
+                    },
+              items: [
+                const DropdownMenuItem(
+                    value: 'automatic', child: Text('Automatic')),
+                for (final theme in LilyTheme.values)
+                  DropdownMenuItem(value: theme.name, child: Text(theme.label)),
+              ],
+            ),
           ),
-          const SizedBox(height: 14),
-        ],
+        ),
+        const SizedBox(height: 14),
         OutlinedButton.icon(
             onPressed: () => Navigator.push(
                 context,
@@ -279,6 +339,14 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _selectDestination(int value) {
+    if (value == 4) {
+      _openStore();
+    } else {
+      setState(() => index = value);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = [
@@ -288,7 +356,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _accountPage(context),
     ];
 
-    if (kIsWeb) {
+    if (kIsWeb && MediaQuery.sizeOf(context).width >= 700) {
       return Scaffold(
         appBar: AppBar(title: const LilyLogo(), actions: [
           IconButton(
@@ -312,13 +380,7 @@ class _HomeScreenState extends State<HomeScreen> {
             NavigationRail(
               extended: MediaQuery.sizeOf(context).width > 1050,
               selectedIndex: index,
-              onDestinationSelected: (value) => setState(() => index = value),
-              leading: const Padding(
-                padding: EdgeInsets.symmetric(vertical: 18),
-                child: CircleAvatar(
-                    child: Text('L',
-                        style: TextStyle(fontWeight: FontWeight.w900))),
-              ),
+              onDestinationSelected: _selectDestination,
               destinations: const [
                 NavigationRailDestination(
                     icon: Icon(Icons.devices_outlined),
@@ -335,7 +397,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 NavigationRailDestination(
                     icon: Icon(Icons.person_outline),
                     selectedIcon: Icon(Icons.person),
-                    label: Text('Account')),
+                    label: Text('Profile')),
+                NavigationRailDestination(
+                    icon: Icon(Icons.storefront_outlined),
+                    label: Text('Discover more')),
               ],
             ),
             const VerticalDivider(width: 1),
@@ -360,7 +425,7 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: NavigationBar(
         height: 80 + (MediaQuery.textScalerOf(context).scale(14) - 14) * 3,
         selectedIndex: index,
-        onDestinationSelected: (value) => setState(() => index = value),
+        onDestinationSelected: _selectDestination,
         destinations: const [
           NavigationDestination(
               icon: Icon(Icons.devices_outlined),
@@ -377,7 +442,9 @@ class _HomeScreenState extends State<HomeScreen> {
           NavigationDestination(
               icon: Icon(Icons.person_outline),
               selectedIcon: Icon(Icons.person),
-              label: 'Account'),
+              label: 'Profile'),
+          NavigationDestination(
+              icon: Icon(Icons.storefront_outlined), label: 'Discover more'),
         ],
       ),
     );

@@ -231,6 +231,7 @@ class _PairDeviceScreenState extends State<PairDeviceScreen> {
       }
       await state.refresh();
       if (!mounted) return;
+      state.selectDevice(matched.first.id);
       Navigator.of(context).pop(true);
     } catch (error) {
       if (!mounted) return;

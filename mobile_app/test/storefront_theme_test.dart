@@ -1,0 +1,135 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:lily_mobile/main.dart';
+import 'package:lily_mobile/models/device.dart';
+import 'package:lily_mobile/models/home.dart';
+import 'package:lily_mobile/state/app_state.dart';
+import 'package:lily_mobile/widgets/device_card.dart';
+import 'package:lily_mobile/widgets/lily_logo.dart';
+import 'package:lily_mobile/theme/lily_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  for (final width in [320.0, 390.0]) {
+    testWidgets('Storefront artwork and uniform cards fit at $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final state = AppState();
+      state.api.token = 'theme-verification-only';
+      state.homes = [
+        const LilyHome(id: 1, name: 'My Home', timezone: 'Europe/Paris'),
+      ];
+      state.rooms = [
+        const LilyRoom(id: 1, homeId: 1, name: 'testing', icon: null),
+      ];
+      state.devices = [
+        Device.fromJson({
+          'id': 1,
+          'serial_number': 'THEME-TEST',
+          'name': 'Lily Audio Light',
+          'online': true,
+          'status': 'ONLINE',
+          'smart_home': {
+            'home_id': 1,
+            'room_id': 1,
+            'capabilities': ['power', 'light', 'audio'],
+          },
+        }),
+        Device.fromJson({
+          'id': 2,
+          'serial_number': 'GAMING-TEST',
+          'name': 'A long name for the gaming light beside the desk',
+          'model': 'Prism RGB Tower',
+          'smart_home': {
+            'model_key': 'prism_tower',
+            'home_id': 1,
+            'room_id': 1,
+            'capabilities': ['power', 'light', 'brightness', 'rgb'],
+          },
+        }),
+      ];
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(value: state, child: const LilyApp()),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(LilyLogo), findsOneWidget);
+      expect(find.text('Kid Friendly'), findsOneWidget);
+      expect(find.text('My devices'), findsOneWidget);
+      expect(find.text('Discover more'), findsOneWidget);
+      expect(find.byTooltip('Home configuration'), findsOneWidget);
+      expect(find.byTooltip('Connected'), findsOneWidget);
+      expect(find.byTooltip('Disconnected'), findsOneWidget);
+      expect(find.byTooltip('No music loaded'), findsOneWidget);
+      final cards = find.byType(DeviceCard);
+      expect(cards, findsNWidgets(2));
+      expect(tester.getSize(cards.first), tester.getSize(cards.last));
+      await tester.tap(
+        find.text('A long name for the gaming light beside the desk'),
+      );
+      await tester.pumpAndSettle();
+      expect(state.theme, LilyTheme.gaming);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Gaming'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+  }
+
+  testWidgets('Discover more opens the live Lily storefront', (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    MethodCall? launch;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      launch = call;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final state = AppState();
+    state.api.token = 'test-session';
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(value: state, child: const LilyApp()),
+    );
+    await tester.tap(find.text('Discover more'));
+    await tester.pumpAndSettle();
+    expect(launch?.method, 'launch');
+    expect(launch?.arguments['url'], 'https://store.lily.hosnis.com');
+    expect(launch?.arguments['useSafariVC'], isTrue);
+    expect(find.text('My devices'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+  });
+
+  test(
+    'automatic selection uses factory model and manual choice persists',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final state = AppState();
+      final device = Device.fromJson({
+        'id': 3,
+        'serial_number': 'BIRTHDAY',
+        'name': 'Gaming room light',
+        'smart_home': {'model_key': 'custom_plaque'},
+      });
+      state.devices = [Device.fromJson(device.toJson())];
+      state.selectDevice(device.id);
+      expect(state.theme, LilyTheme.birthday);
+
+      await state.setThemePreference(LilyTheme.home);
+      expect(state.theme, LilyTheme.home);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('storefront_theme'), 'home');
+      await state.setThemePreference(null);
+      expect(state.theme, LilyTheme.birthday);
+      expect(prefs.getString('storefront_theme'), 'automatic');
+      state.dispose();
+    },
+  );
+}

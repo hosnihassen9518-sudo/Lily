@@ -125,7 +125,18 @@ void serviceOutputs() {
     stateChanged = true;
   }
   if (musicPressed) {
-    setAudioPlaying(!audio.isRunning());
+    if (audio.isRunning()) {
+      setAudioPlaying(false);
+    } else if (LittleFS.exists(AUDIO_CURRENT_PATH)) {
+      // The physical control can always play a stored track, even offline.
+      if (playbackSource != "local") audioTitle = "";
+      streamUrl = "";
+      playbackSource = "local";
+      audioError = "";
+      setAudioPlaying(true);
+    } else if (WiFi.status() == WL_CONNECTED) {
+      setAudioPlaying(true);
+    }
     stateChanged = true;
   }
   const bool wasPlaying = audio.isRunning();

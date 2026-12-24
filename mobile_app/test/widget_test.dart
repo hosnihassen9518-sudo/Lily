@@ -19,7 +19,7 @@ void main() {
     final state = AppState();
     await tester.pumpWidget(ChangeNotifierProvider.value(
         value: state, child: const MaterialApp(home: HomeScreen())));
-    await tester.tap(find.text('Account'));
+    await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Home-screen widgets'));
     await tester.pumpAndSettle();

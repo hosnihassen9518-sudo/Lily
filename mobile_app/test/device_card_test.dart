@@ -45,13 +45,53 @@ void main() {
                 body: Builder(
                     builder: (context) => DeviceCard(
                         device: context.watch<AppState>().devices.first))))));
-    await tester.tap(find.text('Turn on'));
+    await tester.tap(find.byTooltip('Turn on'));
     await tester.pumpAndSettle();
     expect(commands, [true]);
-    await tester.tap(find.text('Turn off'));
+    await tester.tap(find.byTooltip('Turn off'));
     await tester.pumpAndSettle();
     expect(commands, [true, false]);
-    expect(find.text('Turn on'), findsOneWidget);
+    expect(find.byTooltip('Turn on'), findsOneWidget);
+  });
+
+  testWidgets('Music control plays and stops the loaded track', (tester) async {
+    var playing = false;
+    final commands = <String>[];
+    Map<String, dynamic> device() => {
+          'id': 8,
+          'serial_number': 'music-test',
+          'online': true,
+          'audio': {'loaded': true, 'playing': playing},
+          'smart_home': {
+            'capabilities': ['audio']
+          },
+        };
+    final api = ApiService(client: MockClient((request) async {
+      if (request.method == 'POST') {
+        commands.add(request.url.path);
+        playing = request.url.path.endsWith('/play');
+        return http.Response('{}', 200);
+      }
+      return http.Response(
+          request.url.path.endsWith('/devices') ? jsonEncode([device()]) : '[]',
+          200);
+    }));
+    api.token = 'login-token';
+    final state = AppState(api: api)..devices = [Device.fromJson(device())];
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: state,
+        child: MaterialApp(
+            home: Scaffold(
+                body: Builder(
+                    builder: (context) => DeviceCard(
+                        device: context.watch<AppState>().devices.first))))));
+    await tester.tap(find.byTooltip('Play music'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop music'));
+    await tester.pumpAndSettle();
+    expect(commands.map((path) => path.split('/').last), ['play', 'stop']);
+    expect(find.byTooltip('Play music'), findsOneWidget);
+    expect(find.byTooltip('Turn on'), findsNothing);
   });
 
   test('Light and power commands report failed MQTT publishing', () async {
