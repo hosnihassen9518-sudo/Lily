@@ -42,11 +42,8 @@ jobs:
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - name: Install Flutter dependencies
         run: flutter pub get
-      - name: Test application, sessions and V6 theme
+      - name: Test Flutter application
         run: flutter test
-      - name: Test widget command recovery
-        working-directory: mobile_app/android
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Restore existing sideload signing identity
         env:
           LILY_ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.LILY_ANDROID_DEBUG_KEYSTORE_BASE64 }}
@@ -61,20 +58,27 @@ jobs:
           keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
       - name: Build release APK
         run: flutter build apk --release
+      - name: Test widget command recovery
+        working-directory: mobile_app/android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Verify and name APK
         run: |
+          lily_version=$(awk '$1 == "version:" { print $2; exit }' pubspec.yaml)
+          lily_version_name=${lily_version%+*}
+          lily_version_code=${lily_version##*+}
+          lily_apk="Lily-${lily_version}.apk"
           mkdir -p build/app/outputs/lily
-          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/lily/LilyV13.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify build/app/outputs/lily/LilyV13.apk
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging build/app/outputs/lily/LilyV13.apk > build/app/outputs/lily/package-info.txt
-          grep "versionCode='11' versionName='0.10.2'" build/app/outputs/lily/package-info.txt
-          grep "application-label:'Lily'" build/app/outputs/lily/package-info.txt
           cd build/app/outputs/lily
-          sha256sum LilyV13.apk > SHA256SUMS
+          cp ../flutter-apk/app-release.apk "$lily_apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$lily_apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$lily_apk" > package-info.txt
+          grep -F "versionCode='$lily_version_code' versionName='$lily_version_name'" package-info.txt
+          grep -F "application-label:'Lily'" package-info.txt
+          sha256sum "$lily_apk" > SHA256SUMS
       - name: Publish downloadable APK
         uses: actions/upload-artifact@v4
         with:
-          name: LilyV13-${{ github.sha }}
+          name: Lily-${{ github.sha }}
           path: mobile_app/build/app/outputs/lily/
           if-no-files-found: error
           retention-days: 30
