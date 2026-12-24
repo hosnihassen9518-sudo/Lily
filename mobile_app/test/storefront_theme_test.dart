@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:lily_mobile/main.dart';
@@ -65,11 +66,25 @@ void main() {
           findsOneWidget);
       expect(find.text('Kid Friendly'), findsOneWidget);
       expect(find.text('My devices'), findsOneWidget);
-      expect(
-          find.descendant(
-              of: find.byType(NavigationBar),
-              matching: find.text('Discover more')),
-          findsOneWidget);
+      final navigation = find.byType(NavigationBar);
+      for (final (label, icon) in [
+        ('Devices', Icons.devices),
+        ('Home', Icons.home_work_outlined),
+        ('Music', Icons.library_music_outlined),
+        ('Discover', Icons.storefront_outlined),
+        ('Profile', Icons.person_outline),
+      ]) {
+        final labelFinder =
+            find.descendant(of: navigation, matching: find.text(label));
+        final iconFinder =
+            find.descendant(of: navigation, matching: find.byIcon(icon));
+        expect(tester.renderObject<RenderParagraph>(labelFinder).textAlign,
+            TextAlign.center);
+        final labelCenter = tester.getCenter(labelFinder);
+        final iconCenter = tester.getCenter(iconFinder);
+        expect(labelCenter.dx, closeTo(iconCenter.dx, 0.1));
+        expect(labelCenter.dy, greaterThan(iconCenter.dy));
+      }
       expect(find.byTooltip('Home configuration'), findsOneWidget);
       expect(find.byTooltip('Connected'), findsOneWidget);
       expect(find.byTooltip('Disconnected'), findsOneWidget);
@@ -103,7 +118,7 @@ void main() {
     });
   }
 
-  testWidgets('Discover more precedes Profile and hides the app header',
+  testWidgets('Discover precedes Profile and hides the app header',
       (tester) async {
     tester.view.physicalSize = const Size(390, 750);
     tester.view.devicePixelRatio = 1;
@@ -116,7 +131,7 @@ void main() {
     await tester.pumpWidget(
         ChangeNotifierProvider.value(value: state, child: const LilyApp()));
     final discover = find.descendant(
-        of: find.byType(NavigationBar), matching: find.text('Discover more'));
+        of: find.byType(NavigationBar), matching: find.text('Discover'));
     final profile = find.descendant(
         of: find.byType(NavigationBar), matching: find.text('Profile'));
     final navigation = find.byType(NavigationBar);
@@ -130,6 +145,10 @@ void main() {
     expect(find.text('My devices'), findsNothing);
     expect(tester.getTopLeft(find.byType(StorefrontView)).dy, 24);
     expect(tester.widget<NavigationBar>(navigation).selectedIndex, 3);
+    final selectedIcon = find.descendant(
+        of: navigation, matching: find.byIcon(Icons.storefront));
+    expect(tester.getCenter(discover).dx,
+        closeTo(tester.getCenter(selectedIcon).dx, 0.1));
     await tester.tap(profile);
     await tester.pumpAndSettle();
     expect(find.byType(AppBar), findsOneWidget);
@@ -169,11 +188,13 @@ void main() {
               )),
           findsOneWidget);
     }
-    final footer = find.byKey(const ValueKey('discover-more-footer'));
+    final footer = find.byKey(const ValueKey('discover-footer'));
     await tester.scrollUntilVisible(footer, 100);
     await tester.pumpAndSettle();
-    expect(find.descendant(of: footer, matching: find.byType(LilyLogo)),
-        findsOneWidget);
+    final logo = find.descendant(of: footer, matching: find.byType(LilyLogo));
+    final label = find.descendant(of: footer, matching: find.text('Discover'));
+    expect(tester.getCenter(label).dx, closeTo(tester.getCenter(logo).dx, 0.1));
+    expect(tester.getCenter(label).dy, greaterThan(tester.getCenter(logo).dy));
     await tester.tap(footer);
     await tester.pumpAndSettle();
     expect(find.byType(DiscoverScreen), findsOneWidget);

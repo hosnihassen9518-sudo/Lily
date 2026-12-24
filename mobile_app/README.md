@@ -102,9 +102,9 @@ The generation wrapper preserves the existing Xcode configuration because the ic
 
 The branding update is version 0.8.1 (build 6). Package/bundle identifiers remain the existing values so the display-name change can be installed as an update with the same signing key.
 
-## Discover more and the storefront catalog
+## Discover and the storefront catalog
 
-Discover more opens the configured storefront inside the Android and iOS app.
+Discover opens the configured storefront inside the Android and iOS app.
 The default is `http://192.168.1.28:8080`. Use the same Wi-Fi or LAN as the
 storefront server. Builds can use a different address with
 `--dart-define=STOREFRONT_URL=https://store.example.com`.

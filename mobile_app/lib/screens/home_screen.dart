@@ -189,24 +189,28 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Ink(
           decoration: BoxDecoration(gradient: theme.header),
           child: InkWell(
-            key: const ValueKey('discover-more-footer'),
+            key: const ValueKey('discover-footer'),
             onTap: () => _selectTab(_HomeTab.discover),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
-              child: Row(children: [
-                const Flexible(child: LilyLogo()),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text('Discover more',
-                      textAlign: TextAlign.end,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: theme.headerText,
-                          fontWeight: FontWeight.w800)),
+              child: SizedBox(
+                width: double.infinity,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const LilyLogo(),
+                    const SizedBox(height: 8),
+                    Text('Discover',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(
+                                color: theme.headerText,
+                                fontWeight: FontWeight.w800)),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                Icon(Icons.arrow_forward_rounded,
-                    color: theme.headerText, size: 20),
-              ]),
+              ),
             ),
           ),
         ),
@@ -482,7 +486,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     label: Text('Music')),
                 NavigationRailDestination(
                     icon: Icon(Icons.storefront_outlined),
-                    label: Text('Discover more')),
+                    label: Text('Discover')),
                 NavigationRailDestination(
                     icon: Icon(Icons.person_outline),
                     selectedIcon: Icon(Icons.person),
@@ -511,27 +515,34 @@ class _HomeScreenState extends State<HomeScreen> {
                   80 + (MediaQuery.textScalerOf(context).scale(14) - 14) * 3,
               selectedIndex: _tab.index,
               onDestinationSelected: selectDestination,
-              destinations: const [
-                NavigationDestination(
-                    icon: Icon(Icons.devices_outlined),
-                    selectedIcon: Icon(Icons.devices),
-                    label: 'Devices'),
-                NavigationDestination(
-                    icon: Icon(Icons.home_work_outlined),
-                    selectedIcon: Icon(Icons.home_work),
-                    label: 'Home'),
-                NavigationDestination(
-                    icon: Icon(Icons.library_music_outlined),
-                    selectedIcon: Icon(Icons.library_music),
-                    label: 'Music'),
-                NavigationDestination(
-                    icon: Icon(Icons.storefront_outlined),
-                    selectedIcon: Icon(Icons.storefront),
-                    label: 'Discover more'),
-                NavigationDestination(
-                    icon: Icon(Icons.person_outline),
-                    selectedIcon: Icon(Icons.person),
-                    label: 'Profile'),
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+              destinations: [
+                for (final destination in const [
+                  NavigationDestination(
+                      icon: Icon(Icons.devices_outlined),
+                      selectedIcon: Icon(Icons.devices),
+                      label: 'Devices'),
+                  NavigationDestination(
+                      icon: Icon(Icons.home_work_outlined),
+                      selectedIcon: Icon(Icons.home_work),
+                      label: 'Home'),
+                  NavigationDestination(
+                      icon: Icon(Icons.library_music_outlined),
+                      selectedIcon: Icon(Icons.library_music),
+                      label: 'Music'),
+                  NavigationDestination(
+                      icon: Icon(Icons.storefront_outlined),
+                      selectedIcon: Icon(Icons.storefront),
+                      label: 'Discover'),
+                  NavigationDestination(
+                      icon: Icon(Icons.person_outline),
+                      selectedIcon: Icon(Icons.person),
+                      label: 'Profile'),
+                ])
+                  DefaultTextStyle.merge(
+                    textAlign: TextAlign.center,
+                    child: destination,
+                  ),
               ],
             ),
           ),

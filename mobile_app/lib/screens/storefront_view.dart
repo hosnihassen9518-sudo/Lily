@@ -74,7 +74,7 @@ class _StorefrontViewState extends State<StorefrontView> {
     final controller = _controller;
     if (controller == null) {
       return const Center(
-          child: Text('Discover more is available on Android and iOS.'));
+          child: Text('Discover is available on Android and iOS.'));
     }
     return PopScope(
       canPop: !widget.active || !_canGoBack,
