@@ -380,6 +380,7 @@ class _HomeScreenState extends State<HomeScreen> {
         radius: 0,
         child: DecoratedBox(
           decoration: BoxDecoration(gradient: theme.header),
+          child: const SizedBox.expand(),
         ));
 
     Widget themeMenu() => PopupMenuButton<String>(
