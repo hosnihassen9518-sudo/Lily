@@ -22,7 +22,8 @@ void main() {
       ];
     await tester.pumpWidget(ChangeNotifierProvider.value(
         value: state,
-        child: const MaterialApp(home: DeviceScreen(deviceId: 7))));
+        child: MaterialApp(
+            theme: state.theme.data, home: const DeviceScreen(deviceId: 7))));
     await tester.scrollUntilVisible(find.text('Choose music'), 200);
     await tester.tap(find.text('Choose music'));
     await tester.pumpAndSettle();
@@ -30,11 +31,9 @@ void main() {
     expect(screen.deviceId, 7);
     final scaffold = tester.widget<Scaffold>(find.descendant(
         of: find.byType(MusicScreen), matching: find.byType(Scaffold)));
-    expect(scaffold.backgroundColor, const Color(0xFFF3EFFB));
+    expect(scaffold.backgroundColor, state.theme.data.scaffoldBackgroundColor);
     final pickerContext = tester.element(find.text('Search audio'));
-    expect(Theme.of(pickerContext).brightness, Brightness.light);
-    expect(Theme.of(pickerContext).colorScheme.onSurface,
-        const Color(0xFF352C4A));
+    expect(Theme.of(pickerContext).colorScheme, state.theme.data.colorScheme);
     expect(find.text('My files'), findsOneWidget);
     expect(find.text('Server catalog'), findsOneWidget);
     await tester.tap(find.text('My files'));
