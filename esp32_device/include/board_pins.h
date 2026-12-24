@@ -1,0 +1,58 @@
+#pragma once
+
+#include <sdkconfig.h>
+#include "lily_factory_config.h"
+
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+// Keep XIAO wiring independent of the S3 pins in existing factory headers.
+#ifndef XIAO_RGB_PIN
+#define XIAO_RGB_PIN 4
+#endif
+#ifndef XIAO_I2S_BCLK_PIN
+#define XIAO_I2S_BCLK_PIN 6
+#endif
+#ifndef XIAO_I2S_LRC_PIN
+#define XIAO_I2S_LRC_PIN 7
+#endif
+#ifndef XIAO_I2S_DOUT_PIN
+#define XIAO_I2S_DOUT_PIN 10
+#endif
+#ifndef XIAO_LIGHT_TOUCH_PIN
+#define XIAO_LIGHT_TOUCH_PIN 3
+#endif
+#ifndef XIAO_MUSIC_TOUCH_PIN
+#define XIAO_MUSIC_TOUCH_PIN 5
+#endif
+
+namespace board {
+constexpr int rgb = XIAO_RGB_PIN;
+constexpr int i2sBclk = XIAO_I2S_BCLK_PIN;
+constexpr int i2sLrc = XIAO_I2S_LRC_PIN;
+constexpr int i2sDout = XIAO_I2S_DOUT_PIN;
+constexpr int lightTouch = XIAO_LIGHT_TOUCH_PIN;
+constexpr int musicTouch = XIAO_MUSIC_TOUCH_PIN;
+}
+#else
+#ifndef LIGHT_TOUCH_PIN
+#define LIGHT_TOUCH_PIN 5
+#endif
+#ifndef MUSIC_TOUCH_PIN
+#define MUSIC_TOUCH_PIN 6
+#endif
+
+namespace board {
+#ifdef LILY_V2
+constexpr int rgb = 18;
+constexpr int i2sBclk = 10;
+constexpr int i2sLrc = 40;
+constexpr int i2sDout = 15;
+#else
+constexpr int rgb = RGB_PIN;
+constexpr int i2sBclk = I2S_BCLK_PIN;
+constexpr int i2sLrc = I2S_LRC_PIN;
+constexpr int i2sDout = I2S_DOUT_PIN;
+#endif
+constexpr int lightTouch = LIGHT_TOUCH_PIN;
+constexpr int musicTouch = MUSIC_TOUCH_PIN;
+}
+#endif

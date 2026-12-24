@@ -6,30 +6,26 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <Adafruit_NeoPixel.h>
-#include <Audio.h>
 #include <mbedtls/sha256.h>
+#include <atomic>
+#include <mutex>
 
 #include "lily_factory_config.h"
+#include "board_pins.h"
 #include "device_lifecycle.h"
 #include "device_message_rules.h"
 #include "wifi_transaction.h"
 #include "ble_provisioning.h"
+#include "lily_audio.h"
 #include "storage_paths.h"
 #include "audio_storage_policy.h"
+#include "touch_press.h"
 
 WebServer webServer(80);
 WiFiClient wifiClient;
 PubSubClient mqtt(wifiClient);
 #ifdef LILY_V2
-#undef RGB_PIN
-#undef I2S_BCLK_PIN
-#undef I2S_LRC_PIN
-#undef I2S_DOUT_PIN
 #undef FIRMWARE_VERSION
-#define RGB_PIN 18
-#define I2S_BCLK_PIN 10
-#define I2S_LRC_PIN 40
-#define I2S_DOUT_PIN 15
 #define FIRMWARE_VERSION "2.0.0"
 #endif
 #ifndef LED_COUNT
@@ -39,8 +35,8 @@ PubSubClient mqtt(wifiClient);
 #define LED_COUNT 1
 #endif
 #endif
-Adafruit_NeoPixel pixel(LED_COUNT, RGB_PIN, NEO_GRB + NEO_KHZ800);
-Audio audio;
+Adafruit_NeoPixel pixel(LED_COUNT, board::rgb, NEO_GRB + NEO_KHZ800);
+LilyAudio audio;
 String catalogPending, streamUrl, audioTitle, audioError;
 String playbackSource = "local";
 HTTPClient catalogHttp;
@@ -50,8 +46,9 @@ size_t catalogExpected = 0, catalogReceived = 0;
 String catalogHash, catalogTitle;
 bool catalogDownloading = false;
 unsigned long catalogLastData = 0;
-bool audioStateDirty = false;
-void publishState();
+std::atomic<bool> audioFailed{false};
+void publishState(bool force = true);
+void finishSpeakerTest();
 void pollCatalog();
 void cancelCatalog();
 void startSpeakerTest();
@@ -64,6 +61,14 @@ String homeSsid;
 String homePassword;
 String pairingToken;
 
+// The local task and the network loop share the outputs. Hold this lock only
+// while reading or changing them, never across a network operation.
+std::mutex outputMutex;
+TouchPress lightTouch;
+TouchPress musicTouch;
+bool outputTaskStarted = false;
+bool localControlsEnabled = true;
+bool stateChanged = true;
 bool lightEnabled = false;
 uint8_t lightBrightness = 100;
 uint8_t lightR = 255;
@@ -90,6 +95,49 @@ void applyLight() {
   pixel.fill(pixel.Color(lightR * lightBrightness / 100, lightG * lightBrightness / 100,
                         lightB * lightBrightness / 100));
   pixel.show();
+}
+
+void setAudioPlaying(bool playing) {
+  if (!playing) {
+    audio.stopSong();
+    if (speakerTestActive) finishSpeakerTest();
+  } else {
+    if (!streamUrl.isEmpty()) {
+#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+      if (!audio.connecttohost(streamUrl.c_str())) audioFailed = true;
+#endif
+    } else if (LittleFS.exists(AUDIO_CURRENT_PATH)) {
+      if (!audio.connecttoFS(LittleFS, AUDIO_CURRENT_PATH)) audioFailed = true;
+    }
+  }
+}
+
+void serviceOutputs() {
+  const uint32_t now = millis();
+  const bool lightPressed = lightTouch.update(digitalRead(board::lightTouch) == HIGH, now);
+  const bool musicPressed = musicTouch.update(digitalRead(board::musicTouch) == HIGH, now);
+
+  std::lock_guard<std::mutex> lock(outputMutex);
+  if (!localControlsEnabled) return;
+  if (lightPressed) {
+    lightEnabled = !lightEnabled;
+    applyLight();
+    stateChanged = true;
+  }
+  if (musicPressed) {
+    setAudioPlaying(!audio.isRunning());
+    stateChanged = true;
+  }
+  const bool wasPlaying = audio.isRunning();
+  audio.loop();
+  if (wasPlaying != audio.isRunning()) stateChanged = true;
+}
+
+void runOutputs(void*) {
+  for (;;) {
+    serviceOutputs();
+    vTaskDelay(1);
+  }
 }
 
 bool saveConfig() {
@@ -177,8 +225,10 @@ void finishSpeakerTest() {
 void startSpeakerTest() {
   speakerTestRequested = false;
   cancelCatalog();
-  audio.stopSong();
-  if (speakerTestActive) finishSpeakerTest();
+  {
+    std::lock_guard<std::mutex> lock(outputMutex);
+    setAudioPlaying(false);
+  }
   constexpr uint32_t rate = 16000, samples = 24000, dataBytes = samples * 2;
   if (!canStageAudio(LittleFS.totalBytes() - LittleFS.usedBytes(), dataBytes + 44)) {
     audioError = "Not enough temporary space for speaker test"; publishState(); return;
@@ -203,10 +253,14 @@ void startSpeakerTest() {
   }
   file.close();
   if (!ok) {LittleFS.remove(SPEAKER_TEST_PATH); audioError = "Could not prepare speaker test"; publishState(); return;}
-  beforeTestSource = playbackSource; beforeTestTitle = audioTitle;
-  playbackSource = "test"; audioTitle = "Speaker test"; audioError = "";
-  speakerTestActive = audio.connecttoFS(LittleFS, SPEAKER_TEST_PATH);
-  if (!speakerTestActive) {finishSpeakerTest(); audioError = "Speaker test could not start";}
+  {
+    std::lock_guard<std::mutex> lock(outputMutex);
+    audio.stopSong();
+    beforeTestSource = playbackSource; beforeTestTitle = audioTitle;
+    playbackSource = "test"; audioTitle = "Speaker test"; audioError = "";
+    speakerTestActive = audio.connecttoFS(LittleFS, SPEAKER_TEST_PATH);
+    if (!speakerTestActive) {finishSpeakerTest(); audioError = "Speaker test could not start";}
+  }
   publishState();
 }
 
@@ -227,14 +281,25 @@ void pollCatalog() {
         || (mode != "auto" && mode != "stream")) {
       catalogFailure("Invalid catalog request"); return;
     }
-    audio.stopSong();
+    {
+      std::lock_guard<std::mutex> lock(outputMutex);
+      setAudioPlaying(false);
+    }
     String url = "http://" + String(BACKEND_HOST) + ":" + String(BACKEND_PORT) + path;
     size_t freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
     audioError = "";
     if (mode == "stream" || !canStageAudio(freeBytes, catalogExpected)) {
-      streamUrl = url; playbackSource = "stream"; audioTitle = catalogTitle;
-      if (!audio.connecttohost(streamUrl.c_str())) audioError = "Wi-Fi stream could not start. Select the track again to retry.";
-      publishState(); return;
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+      catalogFailure("This board needs enough local storage to download the MP3.");
+#else
+      {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        streamUrl = url; playbackSource = "stream"; audioTitle = catalogTitle;
+        if (!audio.connecttohost(streamUrl.c_str())) audioError = "Wi-Fi stream could not start. Select the track again to retry.";
+      }
+      publishState();
+#endif
+      return;
     }
     catalogHttp.setConnectTimeout(5000);
     catalogHttp.setTimeout(5000);
@@ -266,13 +331,20 @@ void pollCatalog() {
     if (!sha256File(AUDIO_UPLOAD_PATH).equalsIgnoreCase(catalogHash)) {
       catalogFailure("MP3 checksum mismatch; previous track kept"); return;
     }
-    // LittleFS rename replaces the destination atomically; never delete the old track first.
-    if (!LittleFS.rename(AUDIO_UPLOAD_PATH, AUDIO_CURRENT_PATH)) {
+    bool installed;
+    {
+      std::lock_guard<std::mutex> lock(outputMutex);
+      setAudioPlaying(false);
+      installed = LittleFS.rename(AUDIO_UPLOAD_PATH, AUDIO_CURRENT_PATH);
+      if (installed) {
+        streamUrl = ""; playbackSource = "local"; audioTitle = catalogTitle;
+        if (!audio.connecttoFS(LittleFS, AUDIO_CURRENT_PATH)) audioError = "MP3 stored but playback could not start";
+      }
+    }
+    if (!installed) {
       catalogFailure("MP3 replacement failed; previous track kept"); return;
     }
     catalogDownloading = false;
-    streamUrl = ""; playbackSource = "local"; audioTitle = catalogTitle;
-    if (!audio.connecttoFS(LittleFS, AUDIO_CURRENT_PATH)) audioError = "MP3 stored but playback could not start";
     publishState();
   } else if (WiFi.status() != WL_CONNECTED || millis() - catalogLastData > 15000
              || (!catalogHttp.connected() && !input->available())) {
@@ -309,39 +381,50 @@ bool activateWithBackend() {
   return code >= 200 && code < 300;
 }
 
-void publishState() {
+void publishState(bool force) {
   if (!mqtt.connected()) return;
 
   JsonDocument doc;
-  if(deviceManagementSupported())doc["generation"]=deviceGeneration();
-  JsonObject light = doc["light"].to<JsonObject>();
-  light["enabled"] = lightEnabled;
-  light["brightness"] = lightBrightness;
-  light["r"] = lightR;
-  light["g"] = lightG;
-  light["b"] = lightB;
+  {
+    std::lock_guard<std::mutex> lock(outputMutex);
+    if (!force && !stateChanged) return;
 
-  JsonObject audioState = doc["audio"].to<JsonObject>();
-  audioState["loaded"] = LittleFS.exists(AUDIO_CURRENT_PATH);
-  audioState["playing"] = audio.isRunning();
-  audioState["volume"] = audioVolume;
-  audioState["source"] = playbackSource;
-  audioState["title"] = audioTitle;
-  audioState["error"] = audioError;
-  audioState["downloading"] = catalogDownloading || !catalogPending.isEmpty();
-  audioState["stream_available"] = !streamUrl.isEmpty();
-  audioState["free_bytes"] = LittleFS.totalBytes() - LittleFS.usedBytes();
-  audioState["sample_rate"] = audio.getSampleRate();
-  audioState["bits_per_sample"] = audio.getBitsPerSample();
-  audioState["channels"] = audio.getChannels();
-  audioState["position_seconds"] = audio.getAudioCurrentTime();
-  const uint16_t audioLevel = audio.getVUlevel();
-  audioState["level_left"] = audioLevel >> 8;
-  audioState["level_right"] = audioLevel & 255;
+    JsonObject light = doc["light"].to<JsonObject>();
+    light["enabled"] = lightEnabled;
+    light["brightness"] = lightBrightness;
+    light["r"] = lightR;
+    light["g"] = lightG;
+    light["b"] = lightB;
+
+    JsonObject audioState = doc["audio"].to<JsonObject>();
+    audioState["loaded"] = LittleFS.exists(AUDIO_CURRENT_PATH);
+    audioState["playing"] = audio.isRunning();
+    audioState["volume"] = audioVolume;
+    audioState["source"] = playbackSource;
+    audioState["title"] = audioTitle;
+    audioState["error"] = audioError;
+    audioState["downloading"] = catalogDownloading || !catalogPending.isEmpty();
+    audioState["stream_available"] = !streamUrl.isEmpty();
+    audioState["free_bytes"] = LittleFS.totalBytes() - LittleFS.usedBytes();
+#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+    audioState["sample_rate"] = audio.getSampleRate();
+    audioState["bits_per_sample"] = audio.getBitsPerSample();
+    audioState["channels"] = audio.getChannels();
+    audioState["position_seconds"] = audio.getAudioCurrentTime();
+    const uint16_t audioLevel = audio.getVUlevel();
+    audioState["level_left"] = audioLevel >> 8;
+    audioState["level_right"] = audioLevel & 255;
+#endif
+    stateChanged = false;
+  }
+  if(deviceManagementSupported())doc["generation"]=deviceGeneration();
 
   String payload;
   serializeJson(doc, payload);
-  mqtt.publish(topic("state").c_str(), payload.c_str(), false);
+  if (!mqtt.publish(topic("state").c_str(), payload.c_str(), false)) {
+    std::lock_guard<std::mutex> lock(outputMutex);
+    stateChanged = true;
+  }
 }
 
 void publishHeartbeat() {
@@ -363,13 +446,19 @@ void publishHeartbeat() {
 }
 
 void handleCommand(const JsonDocument& doc) {
-  if(deviceRuntimeReady() && String(doc["type"] | "")=="status_request"){publishState();publishHeartbeat();return;}
-  if(!deviceRuntimeReady())return;
+  if (!deviceRuntimeReady()) return;
   String type = doc["type"] | "";
-  if (speakerTestActive && (type == "audio_catalog" || type == "audio_play" || type == "audio_stop")) {
-    audio.stopSong(); finishSpeakerTest();
+  if (type == "status_request") {
+    publishState(true);
+    publishHeartbeat();
+    return;
   }
 
+  std::lock_guard<std::mutex> lock(outputMutex);
+  if (speakerTestActive && (type == "audio_catalog" || type == "audio_play" || type == "audio_stop")) {
+    audio.stopSong();
+    finishSpeakerTest();
+  }
   if (type == "light") {
     JsonObjectConst payload = doc["payload"];
     lightEnabled = payload["enabled"] | lightEnabled;
@@ -386,9 +475,7 @@ void handleCommand(const JsonDocument& doc) {
     audioError = "";
   } else if (type == "audio_play") {
     audioError = "";
-    bool ok = !streamUrl.isEmpty() ? audio.connecttohost(streamUrl.c_str())
-                                 : audio.connecttoFS(LittleFS, AUDIO_CURRENT_PATH);
-    if (!ok) audioError = "Playback could not start. Select the catalog track again to refresh streaming access.";
+    setAudioPlaying(true);
   } else if (type == "audio_stop") {
     cancelCatalog();
     audio.stopSong();
@@ -398,7 +485,7 @@ void handleCommand(const JsonDocument& doc) {
     audio.setVolume(map(audioVolume, 0, 100, 0, 21));
   }
 
-  publishState();
+  stateChanged = true;
 }
 
 void mqttCallback(char* rawTopic, byte* payload, unsigned int length) {
@@ -454,7 +541,7 @@ bool connectMqtt() {
   mqtt.subscribe(topic("schedule").c_str(), 1);
   mqtt.publish(statusTopic.c_str(), online.c_str(), true);
 
-  publishState();
+  publishState(true);
   publishHeartbeat();
   return true;
 }
@@ -559,11 +646,17 @@ void beginProvisioningAccessPoint() {
   });
 
 #ifndef LILY_V2
+  static bool audioUploadWriteFailed = false;
   webServer.on(
       "/audio",
       HTTP_POST,
       []() {
         if(!allowsUserFileMutation(deviceResetPending())) {webServer.send(409,"application/json","{\"detail\":\"Reset pending\"}");return;}
+        if (audioUploadWriteFailed) {
+          LittleFS.remove(AUDIO_UPLOAD_PATH);
+          webServer.send(507, "application/json", "{\"detail\":\"Could not store the complete MP3. Check free space on the device.\"}");
+          return;
+        }
         const String expectedHash = webServer.arg("sha256");
 
         if (!LittleFS.exists(AUDIO_UPLOAD_PATH)) {
@@ -582,9 +675,17 @@ void beginProvisioningAccessPoint() {
           return;
         }
 
-        audio.stopSong();
+        bool installed;
+        {
+          std::lock_guard<std::mutex> lock(outputMutex);
+          setAudioPlaying(false);
+          // LittleFS can atomically replace the previous MP3 with the complete upload.
+          installed = LittleFS.rename(AUDIO_UPLOAD_PATH, AUDIO_CURRENT_PATH);
+          stateChanged = true;
+        }
 
-        if (!LittleFS.rename(AUDIO_UPLOAD_PATH, AUDIO_CURRENT_PATH)) {
+        if (!installed) {
+          LittleFS.remove(AUDIO_UPLOAD_PATH);
           webServer.send(
               500,
               "application/json",
@@ -592,7 +693,6 @@ void beginProvisioningAccessPoint() {
           return;
         }
 
-        publishState();
         webServer.send(200, "application/json", "{\"ok\":true}");
       },
       []() {
@@ -600,17 +700,15 @@ void beginProvisioningAccessPoint() {
         HTTPUpload& upload = webServer.upload();
 
         if (upload.status == UPLOAD_FILE_START) {
-          if (LittleFS.exists(AUDIO_UPLOAD_PATH)) {
-            LittleFS.remove(AUDIO_UPLOAD_PATH);
-          }
+          cancelCatalog();
           File file = LittleFS.open(AUDIO_UPLOAD_PATH, "w");
-          file.close();
-        } else if (upload.status == UPLOAD_FILE_WRITE) {
+          audioUploadWriteFailed = !file;
+        } else if (upload.status == UPLOAD_FILE_WRITE && !audioUploadWriteFailed) {
           File file = LittleFS.open(AUDIO_UPLOAD_PATH, "a");
-          if (file) {
-            file.write(upload.buf, upload.currentSize);
-            file.close();
-          }
+          audioUploadWriteFailed = !file || file.write(upload.buf, upload.currentSize) != upload.currentSize;
+        } else if (upload.status == UPLOAD_FILE_END && !audioUploadWriteFailed) {
+          File file = LittleFS.open(AUDIO_UPLOAD_PATH, "r");
+          audioUploadWriteFailed = !file || file.size() != upload.totalSize;
         } else if (upload.status == UPLOAD_FILE_ABORTED) {
           LittleFS.remove(AUDIO_UPLOAD_PATH);
         }
@@ -628,31 +726,16 @@ void connectStoredWifi() {
   if (homeSsid.isEmpty()) return;
 
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setAutoReconnect(true);
   WiFi.begin(homeSsid.c_str(), homePassword.c_str());
-
-  Serial.printf("Connecting to %s", homeSsid.c_str());
-
-  unsigned long start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 15000) {
-    delay(300);
-    Serial.print(".");
-  }
-
-  Serial.println();
-
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.print("LAN IP: ");
-    Serial.println(WiFi.localIP());
-
-    // Europe/Paris with automatic CET/CEST daylight-saving transitions.
-    configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
-  }
+  Serial.printf("Connecting to %s\n", homeSsid.c_str());
 }
 
 String executedMinuteKey = "";
 String executedScheduleIds = "";
 
 void applyScheduleAction(JsonObjectConst action) {
+  std::lock_guard<std::mutex> lock(outputMutex);
   if (action["light"].is<JsonObjectConst>()) {
     JsonObjectConst light = action["light"];
 
@@ -689,7 +772,7 @@ void applyScheduleAction(JsonObjectConst action) {
     audio.setVolume(map(audioVolume, 0, 100, 0, 21));
   }
 
-  publishState();
+  stateChanged = true;
 }
 
 bool scheduleContainsToday(JsonArrayConst days, int mondayBasedDay) {
@@ -813,16 +896,20 @@ void setup() {
   if (LittleFS.exists(AUDIO_UPLOAD_PATH)) LittleFS.remove(AUDIO_UPLOAD_PATH);
   if (LittleFS.exists(SPEAKER_TEST_PATH)) LittleFS.remove(SPEAKER_TEST_PATH);
 
-  const bool audioPinsReady = audio.setPinout(I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DOUT_PIN);
+  const bool audioPinsReady = audio.setPinout(board::i2sBclk, board::i2sLrc, board::i2sDout);
   Serial.printf("Audio I2S: BCLK=%d LRC=%d DIN=%d configured=%s\n",
-                I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DOUT_PIN, audioPinsReady ? "yes" : "no");
+                board::i2sBclk, board::i2sLrc, board::i2sDout, audioPinsReady ? "yes" : "no");
   Serial.printf("Lily boot: serial=%s firmware=%s flash=%u psram=%u filesystem=%u free=%u\n",
                 DEVICE_SERIAL, FIRMWARE_VERSION, ESP.getFlashChipSize(), ESP.getPsramSize(),
                 unsigned(LittleFS.totalBytes()), unsigned(LittleFS.totalBytes() - LittleFS.usedBytes()));
+#if !defined(CONFIG_IDF_TARGET_ESP32C3)
   audio.setConnectionTimeout(5000, 5000);
+#endif
   audio.setVolume(map(audioVolume, 0, 100, 0, 21));
 
   beginDeviceLifecycle([](){
+    std::lock_guard<std::mutex> lock(outputMutex);
+    localControlsEnabled = false;
     speakerTestRequested=false; speakerTestActive=false;
     beforeTestSource=""; beforeTestTitle=""; playbackSource="local";
     cancelCatalog(); streamUrl=""; audioTitle=""; audioError="";
@@ -831,9 +918,17 @@ void setup() {
     for(auto path:files)if(LittleFS.exists(path) && !LittleFS.remove(path))return false;
     return true;
   });
-  if(!deviceResetPending())loadConfig();
+  localControlsEnabled = !deviceResetPending();
+  if (localControlsEnabled) loadConfig();
 
-  if(!deviceResetPending())beginProvisioningAccessPoint();
+  pinMode(board::lightTouch, INPUT_PULLDOWN);
+  pinMode(board::musicTouch, INPUT_PULLDOWN);
+  lightTouch.begin(digitalRead(board::lightTouch) == HIGH, millis());
+  musicTouch.begin(digitalRead(board::musicTouch) == HIGH, millis());
+  outputTaskStarted = xTaskCreate(runOutputs, "lily-outputs", 6144, nullptr, 1, nullptr) == pdPASS;
+  if (!outputTaskStarted) Serial.println("Lily output task could not start; using main loop.");
+
+  if (localControlsEnabled) beginProvisioningAccessPoint();
   connectStoredWifi();
   beginBleProvisioning(!homeSsid.isEmpty(),provisionOverBle);
 
@@ -847,41 +942,61 @@ void loop() {
   pollDeviceLifecycle();
   pollBleProvisioning();
   if(allowsUserFileMutation(deviceResetPending()))webServer.handleClient();
-  audio.loop();
+  if (!outputTaskStarted) serviceOutputs();
   if (speakerTestRequested && deviceRuntimeReady()) startSpeakerTest();
-  if (speakerTestActive && !audio.isRunning()) {finishSpeakerTest(); publishState();}
   pollCatalog();
-  if (audioStateDirty) { audioStateDirty = false; publishState(); }
-  static bool wasPlaying = false;
-  const bool playing = audio.isRunning();
-  if (playing != wasPlaying) { wasPlaying = playing; publishState(); }
-  static unsigned long lastAudioDiagnostic = 0;
-  if (playing && millis() - lastAudioDiagnostic >= 5000) {
-    lastAudioDiagnostic = millis();
-    const uint16_t audioLevel = audio.getVUlevel();
-    Serial.printf("Audio progress: rate=%u bits=%u channels=%u time=%us running=%u level=%u,%u\n",
-                  audio.getSampleRate(), audio.getBitsPerSample(), audio.getChannels(),
-                  audio.getAudioCurrentTime(), unsigned(playing), audioLevel >> 8, audioLevel & 255);
+  {
+    std::lock_guard<std::mutex> lock(outputMutex);
+    if (speakerTestActive && !audio.isRunning()) {
+      finishSpeakerTest();
+      stateChanged = true;
+    }
+    if (audioFailed.exchange(false)) {
+      audioError = "Audio playback failed. Check Wi-Fi and select the catalog track again.";
+      stateChanged = true;
+    }
+#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+    static unsigned long lastAudioDiagnostic = 0;
+    if (audio.isRunning() && millis() - lastAudioDiagnostic >= 5000) {
+      lastAudioDiagnostic = millis();
+      const uint16_t level = audio.getVUlevel();
+      Serial.printf("Audio progress: rate=%u bits=%u channels=%u time=%us level=%u,%u\n",
+                    audio.getSampleRate(), audio.getBitsPerSample(), audio.getChannels(),
+                    audio.getAudioCurrentTime(), level >> 8, level & 255);
+    }
+#endif
   }
 
-  if (WiFi.status() == WL_CONNECTED) {
+  static bool wasWifiConnected = false;
+  const bool wifiConnected = WiFi.status() == WL_CONNECTED;
+  if (wifiConnected && !wasWifiConnected) {
+    Serial.print("LAN IP: ");
+    Serial.println(WiFi.localIP());
+    initializeScheduleClock();
+  }
+  wasWifiConnected = wifiConnected;
+
+  if (wifiConnected && deviceRuntimeReady()) {
     if (!mqtt.connected() && millis() - lastReconnectAttempt > 5000) {
       lastReconnectAttempt = millis();
       connectMqtt();
     }
 
-    if(deviceRuntimeReady())mqtt.loop();
+    mqtt.loop();
 
-    if (millis() - lastHeartbeat > 30000) {
+    const bool heartbeatDue = millis() - lastHeartbeat > 30000;
+    if (heartbeatDue) {
       lastHeartbeat = millis();
       publishHeartbeat();
     }
 
     if (millis() - lastScheduleCheck > 1000) {
       lastScheduleCheck = millis();
-      if(deviceRuntimeReady())executeSchedulesIfDue();
+      executeSchedulesIfDue();
     }
+    publishState(heartbeatDue);
   }
+  delay(1);
 }
 
 // Decoder errors can arrive after connecttohost() has accepted the URL.
@@ -892,7 +1007,6 @@ void audio_info(const char* info) {
   }
   if (message.indexOf("failed") >= 0 || message.indexOf("error") >= 0
       || message.indexOf("http/1.1 4") >= 0 || message.indexOf("http/1.1 5") >= 0) {
-    audioError = "Audio playback failed. Check Wi-Fi and select the catalog track again.";
-    audioStateDirty = true;
+    audioFailed = true;
   }
 }

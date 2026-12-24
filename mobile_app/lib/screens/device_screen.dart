@@ -27,7 +27,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
   Map<String, Object?> lightValues() {
     final d = device!;
     return {
-      'enabled': lightOn,
+      'enabled': device!.lightEnabled,
       if (d.hasCapability('brightness')) 'brightness': brightness.round(),
       if (d.hasCapability('rgb')) ...{
         'r': (color.r * 255).round(),
@@ -46,7 +46,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
   }
 
   bool initialized = false;
-  bool lightOn = false;
+  bool changingLightPower = false;
   double brightness = 100;
   double volume = 50;
   Color color = Colors.white;
@@ -60,7 +60,6 @@ class _DeviceScreenState extends State<DeviceScreen> {
 
   void initialize(Device d) {
     if (initialized) return;
-    lightOn = d.lightEnabled;
     brightness = d.brightness.toDouble();
     volume = d.volume.toDouble();
     color = Color.fromARGB(255, d.r, d.g, d.b);
@@ -74,7 +73,6 @@ class _DeviceScreenState extends State<DeviceScreen> {
     _lightQueue?.reconcile();
     final pending = _lightQueue?.latestIntent;
     if (pending != null) {
-      lightOn = pending['enabled'] as bool;
       brightness = (pending['brightness'] as int? ?? d.brightness).toDouble();
       color = Color.fromARGB(255, pending['r'] as int? ?? d.r,
           pending['g'] as int? ?? d.g, pending['b'] as int? ?? d.b);
@@ -92,6 +90,19 @@ class _DeviceScreenState extends State<DeviceScreen> {
         SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
       );
     }
+  }
+
+  Future<void> _setLightPower(int deviceId, bool enabled) async {
+    setState(() => changingLightPower = true);
+    await _run(() async {
+      final values = _lightQueue?.latestIntent;
+      if (values == null) {
+        await context.read<AppState>().api.setLight(deviceId, enabled: enabled);
+      } else {
+        await _lightQueue!.enqueue({...values, 'enabled': enabled}, immediate: true);
+      }
+    });
+    if (mounted) setState(() => changingLightPower = false);
   }
 
   @override
@@ -266,12 +277,9 @@ class _DeviceScreenState extends State<DeviceScreen> {
                                       fontSize: 18,
                                       fontWeight: FontWeight.w800))),
                           Switch(
-                            value: lightOn,
-                            onChanged: d.online
-                                ? (v) async {
-                                    setState(() => lightOn = v);
-                                    await flushLight();
-                                  }
+                            value: d.lightEnabled,
+                            onChanged: d.online && !changingLightPower
+                                ? (enabled) => _setLightPower(d.id, enabled)
                                 : null,
                           ),
                         ]),

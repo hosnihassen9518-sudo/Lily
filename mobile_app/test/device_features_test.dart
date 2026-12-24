@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:lily_mobile/models/device.dart';
 import 'package:lily_mobile/screens/device_screen.dart';
+import 'package:lily_mobile/screens/home_screen.dart';
 import 'package:lily_mobile/state/app_state.dart';
 
 Device device(List<String> caps) => Device.fromJson({
@@ -37,6 +38,68 @@ void main() {
       {'enabled': false, 'brightness': 0},
       {'enabled': true, 'r': 0, 'g': 1, 'b': 2}
     ]);
+  });
+  testWidgets('Open device controls follow physical light and music changes',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var lightEnabled = true;
+    var audioPlaying = true;
+    final commands = <Map<String, dynamic>>[];
+    Map<String, dynamic> deviceStatus() => {
+          'id': 1,
+          'serial_number': 'cloud',
+          'status': 'ONLINE',
+          'online': true,
+          'light': {'enabled': lightEnabled},
+          'audio': {'loaded': true, 'playing': audioPlaying},
+          'smart_home': {
+            'capabilities': ['light', 'brightness', 'rgb', 'audio'],
+          },
+        };
+    final api = ApiService(client: MockClient((request) async {
+      if (request.method == 'PUT') {
+        expect(request.url.path, endsWith('/devices/1/light'));
+        final command = jsonDecode(request.body) as Map<String, dynamic>;
+        commands.add(command);
+        lightEnabled = command['enabled'] as bool;
+        return http.Response('{"mqtt_published":true}', 200);
+      }
+      return http.Response(
+          request.url.path.endsWith('/devices')
+              ? jsonEncode([deviceStatus()])
+              : '[]',
+          200);
+    }))
+      ..token = 'login-token';
+    final state = AppState(api: api)
+      ..devices = [Device.fromJson(deviceStatus())];
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: state, child: const MaterialApp(home: HomeScreen())));
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    final lightSwitch = find.byType(Switch);
+    expect(tester.widget<Switch>(lightSwitch).value, isTrue);
+    expect(find.text('Playing now'), findsOneWidget);
+
+    lightEnabled = false;
+    audioPlaying = false;
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(lightSwitch).value, isFalse);
+    expect(find.text('Stopped'), findsOneWidget);
+    expect(commands, isEmpty);
+
+    await tester.tap(lightSwitch);
+    await tester.pumpAndSettle();
+    expect(commands, [
+      {'enabled': true}
+    ]);
+    expect(tester.widget<Switch>(lightSwitch).value, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
   });
   testWidgets(
       'Music installation is disabled without an explicitly audio device',
