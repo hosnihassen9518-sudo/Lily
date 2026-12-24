@@ -112,10 +112,14 @@ class _DeviceCardState extends State<DeviceCard> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Stack(
+              fit: StackFit.passthrough,
               children: [
-                AspectRatio(
-                  aspectRatio: 1.10,
-                  child: DevicePicture(device: device),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 224),
+                  child: AspectRatio(
+                    aspectRatio: 1.10,
+                    child: DevicePicture(device: device),
+                  ),
                 ),
                 Positioned(
                   top: 10,
