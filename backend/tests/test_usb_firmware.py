@@ -1,3 +1,5 @@
+import pytest
+
 from app.models.device_lifecycle import DeviceModel
 from app.models.device_provisioning import UsbProvisioning
 from app.services.device_inventory import seed_models
@@ -152,7 +154,8 @@ def test_http_flashing_can_be_disabled_and_checks_proxy_trust(client, db, admin,
     assert client.get(f'{USB}/models', headers=admin).status_code == 200
 
 
-def test_xiao_uses_board_specific_package_and_cannot_resume_as_s3(client, db, admin, monkeypatch):
+@pytest.mark.parametrize(('board_type', 'chip'), [('xiao_esp32_c3', 'ESP32-C3'), ('xiao_esp32_c6', 'ESP32-C6')])
+def test_xiao_uses_board_specific_package_and_cannot_resume_as_s3(client, db, admin, monkeypatch, board_type, chip):
     from app.services import usb_firmware
 
     seed_models(db)
@@ -164,19 +167,19 @@ def test_xiao_uses_board_specific_package_and_cannot_resume_as_s3(client, db, ad
 
     monkeypatch.setattr(usb_firmware, 'require_builder', lambda: None)
     monkeypatch.setattr(usb_firmware, 'build_package', build)
-    xiao = {**BOARD, 'board_type': 'xiao_esp32_c3', 'chip': 'ESP32-C3', 'flash_size': 4 * 1024 * 1024,
+    xiao = {**BOARD, 'board_type': board_type, 'chip': chip, 'flash_size': 4 * 1024 * 1024,
             'mode': 'blank', 'model_key': 'lily_v2'}
     assert client.post(f'{USB}/package', json={**xiao, 'flash_size': BOARD['flash_size']}, headers=admin).status_code == 422
     first = client.post(f'{USB}/package', json=xiao, headers=admin)
     assert first.status_code == 200, first.text
-    assert built == ['xiao_esp32_c3']
+    assert built == [board_type]
     assert client.post(f'{USB}/package', json={**xiao, 'resume': True}, headers=admin).json() == first.json()
     mismatch = {'mode': 'blank', 'model_key': 'lily_v2', 'resume': True, **BOARD}
     assert client.post(f'{USB}/package', json=mismatch, headers=admin).status_code == 409
 
 
 def test_xiao_uses_its_own_pin_defaults_and_drops_s3_factory_build_flags():
-    from app.services.usb_firmware import build_variables, XIAO_BOARD
+    from app.services.usb_firmware import build_variables, XIAO_BOARD, XIAO_C6_BOARD
 
     audio = build_variables('lily_v2', {'RGB_PIN': 18, 'XIAO_RGB_PIN': 5}, XIAO_BOARD)
     assert audio['XIAO_RGB_PIN'] == 5
@@ -185,3 +188,5 @@ def test_xiao_uses_its_own_pin_defaults_and_drops_s3_factory_build_flags():
     light = build_variables('lily_gpio_light', {'LED_PIN': 18}, XIAO_BOARD)
     assert light['LED_PIN'] == 4
     assert light['LILY_LED_STRIP'] is None
+    c6 = build_variables('lily_gpio_light', {'LED_PIN': 18, 'XIAO_LED_PIN': 4}, XIAO_C6_BOARD)
+    assert c6['LED_PIN'] == 2

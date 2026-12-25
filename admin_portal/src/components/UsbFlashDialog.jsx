@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
-import { DEFAULT_BOARD, USB_BOARDS, XIAO_BOARD, closeBoard, connectBoard, factoryImageMatches, validatePackage, verifyBoot, verifyResume, writeFirmware } from "../services/usbFlash";
+import { USB_BOARDS, closeBoard, connectBoard, factoryImageMatches, validatePackage, verifyBoot, verifyResume, writeFirmware } from "../services/usbFlash";
 import Modal from "./Modal";
 
 export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly = false, product, onClose, onComplete }) {
@@ -11,7 +11,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   const mounted = useRef(true);
   const running = useRef(false);
   const [board, setBoard] = useState(null);
-  const [boardType, setBoardType] = useState(DEFAULT_BOARD);
+  const [detectedBoard, setDetectedBoard] = useState(null);
   const [device, setDevice] = useState(null);
   const [recovery, setRecovery] = useState(null);
   const [models, setModels] = useState([]);
@@ -47,7 +47,9 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
     return () => { current = false; };
   }, [checkCatalogBeforeConnect, catalogAttempt]);
 
-  const canPush = board && allowFactory && !!modelKey && board.kind !== "existing"
+  const shownBoard = board ?? detectedBoard;
+  const supported = board && board.kind !== "unsupported";
+  const canPush = supported && allowFactory && !!modelKey && board.kind !== "existing"
     && (!device?.model_key || device.model_key === modelKey);
 
   async function disconnect() {
@@ -77,6 +79,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
     return perform(async () => {
       await disconnect();
       setBoard(null);
+      setDetectedBoard(null);
       setDevice(null);
       setRecovery(null);
     });
@@ -84,15 +87,20 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
 
   function connect() {
     if (loadingModels || modelLoadError) return;
-    if (factoryOnly && !models.some(model => model.key === modelKey)) return;
     return perform(async () => {
-      const next = await connectBoard(setProgress, boardType);
+      setDetectedBoard(null);
+      const next = await connectBoard(setProgress);
       session.current = next;
       try {
         let detected = next.board;
+        setDetectedBoard(detected);
+        if (detected.kind === "unsupported") {
+          setBoard(detected);
+          return;
+        }
         const pending = detected.partition_sha256 ? await api.usbFlashRecovery(detected.mac) : null;
         if (pending) {
-          if ((pending.board_type && pending.board_type !== boardType) || pending.partition_sha256 !== detected.partition_sha256 ||
+          if ((pending.board_type && pending.board_type !== detected.board_type) || pending.partition_sha256 !== detected.partition_sha256 ||
               (detected.serial_number && pending.serial_number !== detected.serial_number)) {
             throw new Error("The board does not match the saved USB update.");
           }
@@ -149,11 +157,11 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
     return perform(async () => {
       const current = session.current;
       if (factoryOnly && !canPush) return;
-      if (!current || !modelKey || (board.kind !== "existing" && !allowFactory)) throw new Error("Connect an authorized board and choose its model.");
+      if (!current || !supported || !modelKey || (board.kind !== "existing" && !allowFactory)) throw new Error("Connect an authorized board and choose its model.");
       const existing = board.kind === "existing";
       const selectedMode = recovery?.mode ?? (resetReady ? "reset" : existing ? "keep" : "blank");
-      const { chip, mac, flash_size, serial_number, partition_sha256 } = board;
-      const payload = { mode: selectedMode, board_type: boardType, chip, mac, flash_size, model_key: modelKey };
+      const { chip, mac, flash_size, serial_number, partition_sha256, board_type } = board;
+      const payload = { mode: selectedMode, board_type, chip, mac, flash_size, model_key: modelKey };
       if (selectedMode !== "blank") Object.assign(payload, { serial_number, partition_sha256 });
       if (board.kind === "unknown" || recovery) payload.resume = true;
       let writing = false;
@@ -217,23 +225,12 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   return (
     <Modal title={product ? `Flash ${product.name} over USB` : factoryOnly ? "Add device" : "Flash Lily over USB"} onClose={dismiss}>
       <div className="form-grid" aria-busy={busy}>
-        {!completion && <label>
-          Board type
-          <select value={boardType} onChange={(event) => setBoardType(event.target.value)} disabled={busy || !!board || !!resetTarget}>
-            {Object.entries(USB_BOARDS).map(([key, target]) => (
-              <option key={key} value={key}>{target.label} ({target.flashSize / (1024 * 1024)} MiB)</option>
-            ))}
-          </select>
-        </label>}
-        {!board && !completion && boardType === XIAO_BOARD && (
-          <p>If USB cannot connect, hold BOOT, tap RESET, then release BOOT and select the serial port again.</p>
-        )}
         {factoryOnly && !completion && (
           <>
             <label>
               Lily model
               <select value={modelKey} onChange={event => setModelKey(event.target.value)}
-                disabled={busy || !!board || loadingModels}>
+                disabled={busy || board?.kind === "existing" || loadingModels}>
                 <option value="">{loadingModels ? "Loading models…" : "Select model"}</option>
                 {models.map(model => <option key={model.key} value={model.key}>{model.name}</option>)}
               </select>
@@ -252,15 +249,21 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
           </div>
         )}
         {!factoryOnly && loadingModels && <p role="status">Checking USB flashing availability…</p>}
-        {!board && !resetTarget && !completion && <p>Connect Lily to this computer with a USB data cable, then select its port.</p>}
-        {board && (factoryOnly ? (
-          <dl className="usb-device-details" aria-label="Detected device">
-            <dt>Chip</dt><dd>{board.chip}</dd>
-            <dt>Flash</dt><dd>{board.flash_size / (1024 * 1024)} MiB</dd>
-            <dt>Board MAC</dt><dd className="mono">{board.mac}</dd>
-            <dt>Serial number</dt><dd>{board.serial_number || "Unassigned"}</dd>
+        {!shownBoard && !resetTarget && !completion && (
+          <p>Connect the board with a USB data cable and select its serial port. Lily will detect the chip and check support.</p>
+        )}
+        {shownBoard && (
+          <dl className="usb-device-details" aria-label="Detected board">
+            <dt>Chip</dt><dd>{shownBoard.chip}</dd>
+            <dt>Flash</dt><dd>{shownBoard.flash_size ? `${shownBoard.flash_size / (1024 * 1024)} MiB` : "Unavailable"}</dd>
+            <dt>Support</dt><dd>{shownBoard.kind === "unsupported" ? "Unsupported" : "Supported"}</dd>
+            {shownBoard.kind === "unsupported" ? <><dt>Reason</dt><dd>{shownBoard.reason}</dd></> : <>
+              <dt>Compatible profile</dt><dd>{USB_BOARDS[shownBoard.board_type]?.label ?? shownBoard.chip}</dd>
+              <dt>Board MAC</dt><dd className="mono">{shownBoard.mac}</dd>
+              <dt>Serial number</dt><dd>{shownBoard.serial_number || "Unassigned"}</dd>
+            </>}
           </dl>
-        ) : <p>{board.chip} · {board.flash_size / (1024 * 1024)} MiB flash · {board.mac}</p>)}
+        )}
         {board?.kind === "blank" && <p>{factoryOnly
           ? "Blank board verified. Push configuration to install the selected model’s firmware and assign its factory serial."
           : product ? "Blank board verified. Flash firmware to create its factory identity."
@@ -269,8 +272,8 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         {factoryOnly && board && board.kind !== "existing" && device?.model_key && device.model_key !== modelKey
           && <p>This board has pending setup for {device.name}. Disconnect and select that model to resume.</p>}
         {board?.kind === "unknown" && <p>This board contains unrecognized flash data. It can only continue a previously prepared factory flash for this board.</p>}
-        {board && board.kind !== "existing" && !allowFactory && <p>Your role cannot create factory devices.</p>}
-        {!factoryOnly && !product && board && board.kind !== "existing" && allowFactory && (
+        {supported && board.kind !== "existing" && !allowFactory && <p>Your role cannot create factory devices.</p>}
+        {!factoryOnly && !product && supported && board.kind !== "existing" && allowFactory && (
           <label>
             Lily model
             <select value={modelKey} onChange={(event) => setModelKey(event.target.value)} disabled={busy || device?.factory_pending}>
@@ -307,14 +310,15 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         {!finished && completion && <p>Flash and reboot verified. Save the result to finish the inventory update.</p>}
         <div className="modal-actions">
           <button type="button" className="secondary-button" onClick={dismiss} disabled={busy}>{finished ? "Done" : "Close"}</button>
-          {!board && !completion && (!resetTarget || resetReady) && <button type="button" className="primary-button" onClick={connect} disabled={busy || loadingModels || Boolean(modelLoadError) || (factoryOnly && !modelKey)}>{factoryOnly ? "Connect COM port" : "Connect USB"}</button>}
+          {!board && !completion && (!resetTarget || resetReady) && <button type="button" className="primary-button" onClick={connect} disabled={busy || loadingModels || Boolean(modelLoadError)}>{factoryOnly ? "Connect COM port" : "Connect USB"}</button>}
           {!board && !completion && resetTarget && !resetReady && <button type="button" className="primary-button" onClick={() => perform(() => checkReset(resetTarget))} disabled={busy}>Check reset</button>}
           {board?.kind === "existing" && !recovery && mode === "reset" && !resetReady && <button type="button" className="primary-button" onClick={requestReset} disabled={busy || !resetConfirmed}>Reset device</button>}
           {board && <button type="button" className="secondary-button" disabled={busy} onClick={disconnectDetectedBoard}>Disconnect</button>}
-          {factoryOnly && canPush && <button type="button" className="primary-button" onClick={flash} disabled={busy}>
+          {factoryOnly && supported && allowFactory && board.kind !== "existing" && <button type="button"
+            className="primary-button" onClick={flash} disabled={busy || !canPush}>
             {board.kind === "unknown" ? "Resume configuration push" : "Push configuration"}
           </button>}
-          {!factoryOnly && board && (recovery || board.kind !== "existing" || mode === "keep" || resetReady) && <button type="button" className="primary-button" onClick={flash} disabled={busy || !modelKey}>{recovery ? "Resume firmware update" : board.kind === "unknown" ? "Resume factory flash" : "Flash firmware"}</button>}
+          {!factoryOnly && supported && (recovery || board.kind !== "existing" || mode === "keep" || resetReady) && <button type="button" className="primary-button" onClick={flash} disabled={busy || !modelKey}>{recovery ? "Resume firmware update" : board.kind === "unknown" ? "Resume factory flash" : "Flash firmware"}</button>}
           {completion && !finished && <button type="button" className="primary-button" onClick={() => perform(() => finish(completion))} disabled={busy}>Save result</button>}
         </div>
       </div>

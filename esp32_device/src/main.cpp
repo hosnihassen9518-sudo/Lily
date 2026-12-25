@@ -104,7 +104,7 @@ void setAudioPlaying(bool playing) {
     if (speakerTestActive) finishSpeakerTest();
   } else {
     if (!streamUrl.isEmpty()) {
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+#if !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32C6)
       if (!audio.connecttohost(streamUrl.c_str())) audioFailed = true;
 #endif
     } else if (LittleFS.exists(AUDIO_CURRENT_PATH)) {
@@ -301,7 +301,7 @@ void pollCatalog() {
     size_t freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
     audioError = "";
     if (mode == "stream" || !canStageAudio(freeBytes, catalogExpected)) {
-#if defined(CONFIG_IDF_TARGET_ESP32C3)
+#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32C6)
       catalogFailure("This board needs enough local storage to download the MP3.");
 #else
       {
@@ -418,7 +418,7 @@ void publishState(bool force) {
     audioState["downloading"] = catalogDownloading || !catalogPending.isEmpty();
     audioState["stream_available"] = !streamUrl.isEmpty();
     audioState["free_bytes"] = LittleFS.totalBytes() - LittleFS.usedBytes();
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+#if !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32C6)
     audioState["sample_rate"] = audio.getSampleRate();
     audioState["bits_per_sample"] = audio.getBitsPerSample();
     audioState["channels"] = audio.getChannels();
@@ -914,7 +914,7 @@ void setup() {
   Serial.printf("Lily boot: serial=%s firmware=%s flash=%u psram=%u filesystem=%u free=%u\n",
                 DEVICE_SERIAL, FIRMWARE_VERSION, ESP.getFlashChipSize(), ESP.getPsramSize(),
                 unsigned(LittleFS.totalBytes()), unsigned(LittleFS.totalBytes() - LittleFS.usedBytes()));
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+#if !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32C6)
   audio.setConnectionTimeout(5000, 5000);
 #endif
   audio.setVolume(map(audioVolume, 0, 100, 0, 21));
@@ -951,7 +951,7 @@ void setup() {
 }
 
 void loop() {
-#if defined(ARDUINO_XIAO_ESP32C3)
+#if defined(ARDUINO_XIAO_ESP32C3) || defined(ARDUINO_XIAO_ESP32C6)
   pollLilyUsbIdentity();
 #endif
   pollDeviceLifecycle();
@@ -970,7 +970,7 @@ void loop() {
       audioError = "Audio playback failed. Check Wi-Fi and select the catalog track again.";
       stateChanged = true;
     }
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+#if !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32C6)
     static unsigned long lastAudioDiagnostic = 0;
     if (audio.isRunning() && millis() - lastAudioDiagnostic >= 5000) {
       lastAudioDiagnostic = millis();

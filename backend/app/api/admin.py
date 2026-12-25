@@ -350,7 +350,7 @@ class UsbBoard(BaseModel):
 
 class UsbPackageRequest(UsbBoard):
     mode: Literal['blank', 'keep', 'reset']
-    board_type: Literal['esp32_s3', 'xiao_esp32_c3'] = 'esp32_s3'
+    board_type: Literal['esp32_s3', 'xiao_esp32_c3', 'xiao_esp32_c6'] = 'esp32_s3'
     chip: str = Field(max_length=80)
     flash_size: int
     model_key: str | None = Field(default=None, max_length=80)

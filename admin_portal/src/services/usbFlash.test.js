@@ -14,7 +14,7 @@ function appImage(chipId = 9) {
   image[0] = 0xe9;
   image[1] = 1;
   image[12] = chipId;
-  header.setUint32(24, 0x3c000020, true);
+  header.setUint32(24, chipId === 13 ? 0x42000020 : 0x3c000020, true);
   header.setUint32(28, 96, true);
   image.set(encoder.encode(serial), 42);
   return image;
@@ -77,32 +77,66 @@ describe("USB flash guards", () => {
     await expect(probeBoard(loader, () => {})).resolves.toMatchObject({ kind: "existing", serial_number: serial, partition_sha256: digest(table) });
     flash[0x310000] = 0;
     await expect(probeBoard(loader, () => {})).resolves.toMatchObject({ kind: "unknown" });
-  });
+  }, 15000);
 
   it("probes a XIAO with a single app and initialized OTA metadata", async () => {
     const flash = erased(4 * 1024 * 1024);
     const loader = loaderFor(flash);
     loader.chip.CHIP_NAME = "ESP32-C3";
     const boardType = "xiao_esp32_c3";
-    await expect(probeBoard(loader, () => {})).rejects.toThrow("does not match");
-    await expect(probeBoard(loader, () => {}, boardType)).resolves.toMatchObject({ kind: "blank", board_type: boardType });
+    await expect(probeBoard(loader, () => {})).resolves.toMatchObject({ kind: "blank", board_type: boardType });
     const table = partitionTable([[1, 0, 0xe000, 0x2000], [0, 0x10, 0x10000, 0x200000]]);
     flash.set(table, 0x8000);
     flash.set(appImage(5), 0x10000);
     flash[0xe000] = 1;
-    await expect(probeBoard(loader, () => {}, boardType)).resolves.toMatchObject({
+    await expect(probeBoard(loader, () => {})).resolves.toMatchObject({
       kind: "existing", serial_number: serial, appSize: 0x200000, partition_sha256: digest(table),
     });
   });
 
-  it("requires the XIAO image chip and its own factory filesystem address", async () => {
-    const target = { chip: "ESP32-C3", board_type: "xiao_esp32_c3", flash_size: 4 * 1024 * 1024 };
-    const table = partitionTable([[1, 0, 0xe000, 0x2000], [0, 0x10, 0x10000, 0x200000], [1, 0x82, 0x210000, 0x1e0000]]);
-    const boot = appImage(5);
+  it("identifies C6, reads its mapped serial, and reports unsupported flash sizes", async () => {
+    const flash = erased(4 * 1024 * 1024);
+    const loader = loaderFor(flash);
+    loader.chip.CHIP_NAME = "ESP32-C6";
+    const table = partitionTable([[1, 0, 0xe000, 0x2000], [0, 0x10, 0x10000, 0x200000]]);
+    flash.set(table, 0x8000);
+    flash.set(appImage(13), 0x10000);
+    await expect(probeBoard(loader, () => {})).resolves.toMatchObject({
+      kind: "existing", board_type: "xiao_esp32_c6", serial_number: serial, partition_sha256: digest(table),
+    });
+    loader.flashSizeBytes = () => 8 * 1024 * 1024;
+    loader.readFlash = vi.fn();
+    await expect(probeBoard(loader, () => {})).resolves.toMatchObject({
+      kind: "unsupported", chip: "ESP32-C6", flash_size: 8 * 1024 * 1024,
+    });
+    expect(loader.readFlash).not.toHaveBeenCalled();
+  });
+
+  it("reports S3 with missing PSRAM and secure download mode as unsupported", async () => {
+    const loader = loaderFor(erased(flashSize));
+    loader.chip.getChipFeatures = async () => [];
+    await expect(probeBoard(loader, () => {})).resolves.toMatchObject({
+      kind: "unsupported", chip: "ESP32-S3", reason: expect.stringContaining("PSRAM"),
+    });
+    loader.secureDownloadMode = true;
+    loader.detectFlashSize = vi.fn();
+    await expect(probeBoard(loader, () => {})).resolves.toMatchObject({
+      kind: "unsupported", reason: expect.stringContaining("Secure download mode"),
+    });
+    expect(loader.detectFlashSize).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["ESP32-C3", "xiao_esp32_c3", 5, 0x210000, 0x1e0000],
+    ["ESP32-C6", "xiao_esp32_c6", 13, 0x290000, 0x160000],
+  ])("validates the %s image chip and factory filesystem address", async (chip, board_type, chipId, fsAddress, fsSize) => {
+    const target = { chip, board_type, flash_size: 4 * 1024 * 1024 };
+    const table = partitionTable([[1, 0, 0xe000, 0x2000], [0, 0x10, 0x10000, fsAddress - 0x10000], [1, 0x82, fsAddress, fsSize]]);
+    const boot = appImage(chipId);
     boot[2] = 2;
     const pkg = { ...target, model_key: "lily_v2", serial_number: serial, partition_sha256: digest(table),
-      segments: [segment(0, boot), segment(0x8000, table.subarray(0, 3072)), segment(0x10000, appImage(5)),
-        segment(0x210000, erased(0x1e0000))] };
+      segments: [segment(0, boot), segment(0x8000, table.subarray(0, 3072)), segment(0x10000, appImage(chipId)),
+        segment(fsAddress, erased(fsSize))] };
     await expect(validatePackage(pkg, target, "blank", "lily_v2")).resolves.toHaveLength(4);
     await expect(validatePackage({ ...pkg, board_type: "esp32_s3" }, target, "blank", "lily_v2")).rejects.toThrow();
     const wrongChip = [...pkg.segments];

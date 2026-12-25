@@ -1,7 +1,7 @@
 #pragma once
 
 // Native USB can reconnect after reset, after the one-time boot line has been sent.
-#if defined(ARDUINO_XIAO_ESP32C3)
+#if defined(ARDUINO_XIAO_ESP32C3) || defined(ARDUINO_XIAO_ESP32C6)
 inline void pollLilyUsbIdentity() {
   constexpr char request[] = "LILY?\n";
   static unsigned int matched = 0;

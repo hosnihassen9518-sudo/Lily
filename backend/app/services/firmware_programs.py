@@ -50,22 +50,38 @@ XIAO_AUDIO = {
 XIAO_GPIO_PINS = {2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 21}
 
 
+def xiao_c6_gpio(label, default):
+    return f'XIAO C6 {label}', default, 0, 23
+
+
+XIAO_C6_LED = {'XIAO_C6_LED_PIN': xiao_c6_gpio('LED GPIO', 2)}
+XIAO_C6_AUDIO = {
+    'XIAO_C6_RGB_PIN': xiao_c6_gpio('RGB GPIO', 2),
+    'XIAO_C6_I2S_BCLK_PIN': xiao_c6_gpio('I²S clock GPIO', 22),
+    'XIAO_C6_I2S_LRC_PIN': xiao_c6_gpio('I²S word select GPIO', 23),
+    'XIAO_C6_I2S_DOUT_PIN': xiao_c6_gpio('I²S data GPIO', 18),
+    'XIAO_C6_LIGHT_TOUCH_PIN': xiao_c6_gpio('Light button GPIO', 21),
+    'XIAO_C6_MUSIC_TOUCH_PIN': xiao_c6_gpio('Music button GPIO', 0),
+}
+XIAO_C6_GPIO_PINS = {0, 1, 2, 16, 17, 18, 19, 20, 21, 22, 23}
+
+
 PROFILES = {
     'lily_led_strip': BuildProfile(
         'RGB Light', 'RGB lighting and schedules', 'esp32_test_light', 'led_strip', 0x330000,
-        {'LED_PIN': gpio('LED GPIO', 18), 'LED_COUNT': LED_COUNT, 'LILY_HEARTBEAT_MS': HEARTBEAT, **XIAO_LED},
+        {'LED_PIN': gpio('LED GPIO', 18), 'LED_COUNT': LED_COUNT, 'LILY_HEARTBEAT_MS': HEARTBEAT, **XIAO_LED, **XIAO_C6_LED},
     ),
     'lily_gpio_light': BuildProfile(
         'GPIO Light', 'On/off control for a regular LED', 'esp32_test_light', 'gpio_light', 0x330000,
         {'LED_PIN': gpio('LED GPIO', 18), 'LILY_HEARTBEAT_MS': HEARTBEAT,
-         'LILY_ENABLE_SCHEDULES': ('Scheduling (0 = off, 1 = on)', 0, 0, 1), **XIAO_LED},
+         'LILY_ENABLE_SCHEDULES': ('Scheduling (0 = off, 1 = on)', 0, 0, 1), **XIAO_LED, **XIAO_C6_LED},
     ),
     'lily_v2': BuildProfile(
         'Light + Music', 'RGB lighting, music, schedules and touch buttons', 'esp32_device', 'lily_v2', 0x300000,
         {'RGB_PIN': gpio('RGB GPIO', 18), 'LED_COUNT': LED_COUNT, 'LILY_HEARTBEAT_MS': HEARTBEAT,
          'LIGHT_TOUCH_PIN': gpio('Light button GPIO', 5), 'MUSIC_TOUCH_PIN': gpio('Music button GPIO', 6),
          'I2S_BCLK_PIN': gpio('I²S clock GPIO', 10), 'I2S_LRC_PIN': gpio('I²S word select GPIO', 40),
-         'I2S_DOUT_PIN': gpio('I²S data GPIO', 15), **XIAO_AUDIO},
+         'I2S_DOUT_PIN': gpio('I²S data GPIO', 15), **XIAO_AUDIO, **XIAO_C6_AUDIO},
         factory_filesystem=True,
     ),
 }
@@ -125,8 +141,10 @@ def validate_variables(profile, variables):
             minimum, maximum = -(2 ** 31), 2 ** 31 - 1
         else:
             _, _, minimum, maximum = bounds
-        if name.startswith('XIAO_') and name in profile.variables and value not in XIAO_GPIO_PINS:
-            raise HTTPException(422, f'{name} must be a GPIO exposed on the XIAO ESP32-C3.')
+        if name.startswith('XIAO_') and name in profile.variables:
+            exposed = XIAO_C6_GPIO_PINS if name.startswith('XIAO_C6_') else XIAO_GPIO_PINS
+            if value not in exposed:
+                raise HTTPException(422, f'{name} must be a GPIO exposed on the selected XIAO model.')
         if not minimum <= value <= maximum:
             raise HTTPException(422, f'{name} must be between {minimum} and {maximum}.')
     return variables

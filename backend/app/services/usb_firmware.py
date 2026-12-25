@@ -28,14 +28,23 @@ class UsbBoardTarget:
 
 DEFAULT_BOARD = 'esp32_s3'
 XIAO_BOARD = 'xiao_esp32_c3'
+XIAO_C6_BOARD = 'xiao_esp32_c6'
 USB_BOARDS = {
     DEFAULT_BOARD: UsbBoardTarget('ESP32-S3', 9, 16 * 1024 * 1024),
     XIAO_BOARD: UsbBoardTarget('ESP32-C3', 5, 4 * 1024 * 1024, xiao=True),
+    XIAO_C6_BOARD: UsbBoardTarget('ESP32-C6', 13, 4 * 1024 * 1024, xiao=True),
 }
 XIAO_ENVIRONMENTS = {
-    'lily_v2': 'seeed_xiao_esp32c3',
-    'lily_led_strip': 'xiao_led_strip',
-    'lily_gpio_light': 'xiao_gpio_light',
+    XIAO_BOARD: {
+        'lily_v2': 'seeed_xiao_esp32c3',
+        'lily_led_strip': 'xiao_led_strip',
+        'lily_gpio_light': 'xiao_gpio_light',
+    },
+    XIAO_C6_BOARD: {
+        'lily_v2': 'seeed_xiao_esp32c6',
+        'lily_led_strip': 'xiao_c6_led_strip',
+        'lily_gpio_light': 'xiao_c6_gpio_light',
+    },
 }
 
 
@@ -45,10 +54,11 @@ def build_variables(profile_key, variables, board_type):
     defines.update(variables)
     if profile_key == 'lily_gpio_light':
         defines['LILY_LED_STRIP'] = None
-    if board_type == XIAO_BOARD:
+    if board_type in XIAO_ENVIRONMENTS:
         defines['LILY_V2_CONFIG'] = None
         if profile_key != 'lily_v2':
-            defines['LED_PIN'] = defines['XIAO_LED_PIN']
+            pin_key = 'XIAO_C6_LED_PIN' if board_type == XIAO_C6_BOARD else 'XIAO_LED_PIN'
+            defines['LED_PIN'] = defines[pin_key]
     elif profile.factory_filesystem:
         defines['LILY_V2_CONFIG'] = 1
     return defines
@@ -84,9 +94,12 @@ def build_package(model_key, serial, header, *, factory, profile_key, variables,
     profile = PROFILES[profile_key]
     board = USB_BOARDS[board_type]
     project_name = profile.project
-    environment = XIAO_ENVIRONMENTS[profile_key] if board.xiao else profile.environment
+    environment = XIAO_ENVIRONMENTS[board_type][profile_key] if board.xiao else profile.environment
     app_size = 0x200000 if board.xiao else profile.app_size
     fs_address, fs_size = (0x210000, 0x1e0000) if board.xiao else (0x610000, 0x9e0000)
+    if board_type == XIAO_C6_BOARD and profile.factory_filesystem:
+        app_size = 0x280000
+        fs_address, fs_size = 0x290000, 0x160000
     if not _build_lock.acquire(blocking=False):
         raise HTTPException(503, 'A Lily firmware build is running. Try again when it finishes.')
     try:

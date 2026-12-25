@@ -62,5 +62,5 @@ it("opens product-first USB provisioning from Products", async () => {
  render(<DeviceTypesPage />);
  fireEvent.click(screen.getByRole("button", { name: "Add USB device" }));
  await screen.findByRole("option", { name: "Lily Light + Speaker" });
- expect(screen.getByRole("button", { name: "Connect COM port" }).disabled).toBe(true);
+ expect(screen.getByRole("button", { name: "Connect COM port" }).disabled).toBe(false);
 });

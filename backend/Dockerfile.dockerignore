@@ -15,6 +15,7 @@
 !esp32_device/
 !esp32_device/platformio.ini
 !esp32_device/partitions_v2.csv
+!esp32_device/partitions_xiao_c6.csv
 !esp32_device/include/
 !esp32_device/include/*.h
 !esp32_device/src/

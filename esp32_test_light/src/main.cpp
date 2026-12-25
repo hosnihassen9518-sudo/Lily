@@ -8,6 +8,13 @@
 
 #include "lily_factory_config.h"
 #include "lily_usb_identity.h"
+#if defined(ARDUINO_XIAO_ESP32C6)
+#ifndef XIAO_C6_LED_PIN
+#define XIAO_C6_LED_PIN 2
+#endif
+#undef LED_PIN
+#define LED_PIN XIAO_C6_LED_PIN
+#endif
 #ifndef LILY_ENABLE_SCHEDULES
 #define LILY_ENABLE_SCHEDULES 1
 #endif
@@ -463,7 +470,7 @@ void setup() {
 }
 
 void loop() {
-#if defined(ARDUINO_XIAO_ESP32C3)
+#if defined(ARDUINO_XIAO_ESP32C3) || defined(ARDUINO_XIAO_ESP32C6)
   if (storageReady) pollLilyUsbIdentity();
 #endif
   pollDeviceLifecycle();

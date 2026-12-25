@@ -1,10 +1,12 @@
 import { md5 } from "@noble/hashes/legacy.js";
 
 export const DEFAULT_BOARD = "esp32_s3";
-export const XIAO_BOARD = "xiao_esp32_c3";
+const XIAO_BOARD = "xiao_esp32_c3";
+const XIAO_C6_BOARD = "xiao_esp32_c6";
 export const USB_BOARDS = {
   [DEFAULT_BOARD]: { label: "ESP32-S3 N16R8", chip: "ESP32-S3", chipId: 9, flashSize: 16 * 1024 * 1024, audioFs: 0x610000 },
-  [XIAO_BOARD]: { label: "Seeed Studio XIAO ESP32-C3", chip: "ESP32-C3", chipId: 5, flashSize: 4 * 1024 * 1024, audioFs: 0x210000 },
+  [XIAO_BOARD]: { label: "Seeed Studio XIAO ESP32-C3", chip: "ESP32-C3", chipId: 5, flashSize: 4 * 1024 * 1024, audioFs: 0x210000, xiao: true },
+  [XIAO_C6_BOARD]: { label: "Seeed Studio XIAO ESP32-C6", chip: "ESP32-C6", chipId: 13, flashSize: 4 * 1024 * 1024, audioFs: 0x290000, xiao: true },
 };
 const PARTITION_ADDRESS = 0x8000;
 const APP_ADDRESS = 0x10000;
@@ -77,6 +79,8 @@ async function appIdentity(loader, app, target) {
   const header = await readExact(loader, app.address, 24);
   if (!hasChipHeader(header, target) || header[1] < 1 || header[1] > 16) return null;
   const identities = new Set();
+  // C6 uses a unified flash mapping for code and read-only data.
+  const [mappedStart, mappedEnd] = target.chip === "ESP32-C6" ? [0x42000000, 0x43000000] : [0x3c000000, 0x3e000000];
   let offset = 24;
   for (let segment = 0; segment < header[1]; segment++) {
     if (offset + 8 > app.size) return null;
@@ -84,9 +88,9 @@ async function appIdentity(loader, app, target) {
     const length = new DataView(info.buffer, info.byteOffset, 8).getUint32(4, true);
     offset += 8;
     if (length > app.size - offset) return null;
-    // Only data mapped into DROM contains compiled factory serial strings.
+    // The compiled factory serial is in a flash-mapped segment.
     const loadAddress = new DataView(info.buffer, info.byteOffset, 8).getUint32(0, true);
-    if (loadAddress >= 0x3c000000 && loadAddress < 0x3e000000) {
+    if (loadAddress >= mappedStart && loadAddress < mappedEnd) {
       const data = new Uint8Array(length);
       for (let chunk = 0; chunk < length; chunk += 65536) {
         const bytes = await readExact(loader, app.address + offset + chunk, Math.min(65536, length - chunk));
@@ -101,20 +105,38 @@ async function appIdentity(loader, app, target) {
   return identities.size === 1 ? identities.values().next().value : null;
 }
 
-export async function probeBoard(loader, progress, boardType = DEFAULT_BOARD) {
-  const target = USB_BOARDS[boardType];
+async function detectBoard(loader) {
   const chip = loader.chip.CHIP_NAME;
-  const mac = (await loader.chip.readMac(loader)).toLowerCase();
-  const detectedSize = await loader.detectFlashSize();
+  if (loader.secureDownloadMode) {
+    return { chip, kind: "unsupported", reason: "Secure download mode prevents Lily from checking this board’s flash." };
+  }
+  const detectedSize = await loader.detectFlashSize().catch(() => null);
   const flash_size = detectedSize ? loader.flashSizeBytes(detectedSize) : 0;
-  if (!target || chip !== target.chip || flash_size !== target.flashSize || !/^(?:[\da-f]{2}:){5}[\da-f]{2}$/.test(mac)) {
-    throw new Error(`The detected ${chip} board (${flash_size / (1024 * 1024)} MiB) does not match the selected board type.`);
+  const details = { chip, flash_size };
+  const entry = Object.entries(USB_BOARDS).find(([, target]) => chip === target.chip && flash_size === target.flashSize);
+  if (!entry) {
+    const reason = flash_size
+      ? "Lily has no firmware profile for this chip and flash size."
+      : "Lily could not verify the flash size.";
+    return { ...details, kind: "unsupported", reason };
   }
-  if (boardType === DEFAULT_BOARD && !(await loader.chip.getChipFeatures(loader))
+  const [board_type] = entry;
+  if (board_type === DEFAULT_BOARD && !(await loader.chip.getChipFeatures(loader))
     .some((feature) => feature.startsWith("Embedded PSRAM 8MB"))) {
-    throw new Error("This workflow requires the ESP32-S3 N16R8 board with 8 MB of embedded PSRAM.");
+    return { ...details, kind: "unsupported", reason: "Lily’s ESP32-S3 profile requires 8 MiB of embedded PSRAM." };
   }
-  const board = { board_type: boardType, chip, mac, flash_size };
+  const mac = (await loader.chip.readMac(loader).catch(() => ""))?.toLowerCase() ?? "";
+  if (!/^(?:[\da-f]{2}:){5}[\da-f]{2}$/.test(mac)) {
+    return { ...details, kind: "unsupported", reason: "Lily could not verify the board’s USB identity." };
+  }
+  return { ...details, board_type, mac };
+}
+
+export async function probeBoard(loader, progress, detectedBoard) {
+  const board = detectedBoard ?? await detectBoard(loader);
+  if (board.kind === "unsupported") return board;
+  const { flash_size, board_type } = board;
+  const target = USB_BOARDS[board_type];
   progress("Checking whether the board is blank…");
   if (await loader.flashMd5sum(0, flash_size) === erasedMd5(flash_size)) return { ...board, kind: "blank" };
   progress("Checking the partition layout and factory identity…");
@@ -125,7 +147,7 @@ export async function probeBoard(loader, progress, boardType = DEFAULT_BOARD) {
     return { ...board, kind: "unknown" };
   }
   const alternates = entries.filter((entry) => entry.type === 0 && entry !== app);
-  if (boardType === XIAO_BOARD) {
+  if (target.xiao) {
     // The XIAO build has one app slot. The bootloader may initialize OTA
     // metadata after boot, but it cannot select a second app.
     if (alternates.length) return { ...board, kind: "unknown" };
@@ -144,7 +166,7 @@ export async function probeBoard(loader, progress, boardType = DEFAULT_BOARD) {
   return { ...board, ...layout, kind: "existing", serial_number };
 }
 
-export async function connectBoard(progress, boardType = DEFAULT_BOARD) {
+export async function connectBoard(progress) {
   if (!globalThis.isSecureContext) {
     throw new Error(
       `To use USB over HTTP, trust ${window.location.origin} on this PC in Chrome or Edge. ` +
@@ -155,14 +177,24 @@ export async function connectBoard(progress, boardType = DEFAULT_BOARD) {
   if (!navigator.serial) throw new Error("Open the portal in desktop Chrome or Edge to access USB.");
   const port = await navigator.serial.requestPort();
   progress("Connecting to ESP32 bootloader…");
-  const { ESPLoader, Transport } = await import("esptool-js");
+  const { ESPLoader, Transport, UnexpectedChipIdError, UnexpectedChipMagicError } = await import("esptool-js");
   const transport = new Transport(port);
   const terminal = { clean() {}, write() {}, writeLine() {} };
   const loader = new ESPLoader({ transport, terminal, baudrate: 460800 });
   const session = { port, loader, transport };
   try {
-    await loader.main();
-    return { ...session, board: await probeBoard(loader, progress, boardType) };
+    try {
+      await loader.detectChip();
+    } catch (error) {
+      if (!(error instanceof UnexpectedChipIdError) && !(error instanceof UnexpectedChipMagicError)) throw error;
+      return { ...session, board: { chip: "Unrecognized ESP chip", kind: "unsupported", reason: error.message } };
+    }
+    const detected = await detectBoard(loader);
+    if (detected.kind === "unsupported") return { ...session, board: detected };
+    await loader.chip.postConnect?.(loader);
+    await loader.runStub();
+    if (loader.romBaudrate !== loader.baudrate) await loader.changeBaud();
+    return { ...session, board: await probeBoard(loader, progress, detected) };
   } catch (error) {
     await closeBoard(session).catch(() => {});
     throw error;
@@ -357,7 +389,7 @@ async function verifyXiaoBoot(session, serial) {
 
 export async function verifyBoot(session, serial) {
   await session.transport.disconnect();
-  if (session.board?.board_type === XIAO_BOARD) {
+  if (USB_BOARDS[session.board?.board_type]?.xiao) {
     await verifyXiaoBoot(session, serial);
     return;
   }
