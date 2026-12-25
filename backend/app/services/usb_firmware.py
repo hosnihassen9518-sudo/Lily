@@ -100,7 +100,7 @@ def report_platformio_diagnostics(output, source_paths, report):
         (r'certificate verify failed|sslerror|tls handshake', 'A TLS check failed while fetching a build dependency.'),
         (r'connection (?:refused|reset|timed out)|could not resolve|temporary failure in name resolution|network is unreachable|failed to establish a new connection|readtimeout', 'A network error interrupted a build dependency download.'),
         (r'could not install|failed to download|unknownpackageerror|packageexception|httpclienterror|platformio downloader', 'PlatformIO could not download or install a build dependency.'),
-        (r'no such file or directory|command not found|modulenotfounderror|is not recognized as', 'A required build tool, module, or source file is missing.'),
+        (r'no such file or directory|command not found|: not found\b|modulenotfounderror|is not recognized as', 'A required build tool, module, or source file is missing.'),
         (r'undefined reference|multiple definition|ld returned|linker script', 'The linker could not create the firmware image.'),
         (r'overflowed by|program size.*greater|region .* does not fit|partition.*overlap', 'The image exceeds its allocated space or the partition table overlaps.'),
         (r'\b(?:fatal )?error:', 'The compiler reported an error.'),
@@ -108,6 +108,23 @@ def report_platformio_diagnostics(output, source_paths, report):
     for pattern, message in checks:
         if re.search(pattern, text, flags=re.IGNORECASE):
             report(message)
+
+    known_modules = {
+        'bitstring', 'cryptography', 'elftools', 'esp_idf_size', 'intelhex', 'reedsolo',
+        'rich', 'rich_click', 'serial', 'wheel', 'yaml',
+    }
+    known_tools = {
+        'cc1plus', 'git', 'mklittlefs', 'package-postinstall.py',
+        'riscv32-esp-elf-g++', 'riscv32-esp-elf-gcc',
+        'xtensa-esp32s3-elf-g++', 'xtensa-esp32s3-elf-gcc',
+    }
+    for pattern, known, description in (
+        (r"ModuleNotFoundError: No module named '([\w.]+)'", known_modules, 'Missing Python module'),
+        (r"No such file or directory: '([^'\r\n]+)'", known_tools, 'Missing build tool or script'),
+        (r'^.*?: ([\w.+-]+): not found$', known_tools, 'Missing build tool or script'),
+    ):
+        for name in sorted({Path(match).name for match in re.findall(pattern, text, re.MULTILINE)} & known):
+            report(f'{description} {name}.')
 
     seen = set()
     for match in re.finditer(r'^([^:\r\n]+):(\d{1,7})(?::\d{1,7})?: (?:fatal )?error:', text, re.MULTILINE):

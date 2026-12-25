@@ -5,12 +5,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
-COPY backend/requirements.txt ./
+COPY backend/requirements.txt backend/requirements-platformio.txt ./
 RUN pip install -r requirements.txt \
     && apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && python -m venv /opt/platformio \
-    && /opt/platformio/bin/pip install 'platformio==6.1.19' \
+    && /opt/platformio/bin/pip install -r requirements-platformio.txt \
     && useradd --uid 10001 --create-home lily \
     && mkdir -p /data/music \
     && chown -R lily:lily /data

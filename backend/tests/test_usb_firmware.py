@@ -104,6 +104,10 @@ def test_platformio_reports_source_location_without_raw_compiler_output(tmp_path
         kwargs['stdout'].write(
             b'src/main.cpp:42:1: fatal error: missing.hpp: No such file or directory\n'
             b'include/device_config.h:7:1: error: private-device-credential\n'
+            b"ModuleNotFoundError: No module named 'intelhex'\n"
+            b"ModuleNotFoundError: No module named 'private_device_credential'\n"
+            b"FileNotFoundError: [Errno 2] No such file or directory: 'package-postinstall.py'\n"
+            b'sh: 1: riscv32-esp-elf-g++: not found\n'
         )
         raise subprocess.CalledProcessError(1, command)
 
@@ -116,6 +120,9 @@ def test_platformio_reports_source_location_without_raw_compiler_output(tmp_path
         'PlatformIO exited with code 1.',
         'A required build tool, module, or source file is missing.',
         'The compiler reported an error.',
+        'Missing Python module intelhex.',
+        'Missing build tool or script package-postinstall.py.',
+        'Missing build tool or script riscv32-esp-elf-g++.',
         'Compiler error at esp32_device/src/main.cpp:42.',
     ]
 
