@@ -2,8 +2,9 @@ from app.services.access_sessions import can_manage_device, can_access_home
 import hashlib
 import secrets
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin, get_current_user
@@ -15,14 +16,17 @@ from app.models.smart_device import DeviceTelemetry, DeviceType
 from app.models.user import User
 from app.models.access_control import ServicePrincipal
 from app.schemas.admin import ActiveUpdate
-from pydantic import BaseModel, Field
-from app.models.device_lifecycle import DeviceModel, DeviceOperation
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
+from app.models.device_lifecycle import DeviceModel, DeviceOperation, FirmwareProgram
 from app.services.device_features import (
     FEATURES,
     model_capabilities,
     validate_capabilities,
 )
-from pydantic import ConfigDict
+from app.services.firmware_programs import (
+    MAX_ARCHIVE_BYTES, PROFILES, program_for, serialize_profile, serialize_program,
+    validate_archive, validate_variables,
+)
 
 
 class ModelCreate(BaseModel):
@@ -31,7 +35,8 @@ class ModelCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     device_type_id: int
     hardware_version: str = Field(default="1.0", min_length=1, max_length=50)
-    firmware_target: str
+    firmware_target: str | None = None
+    firmware_program_key: str | None = Field(default=None, max_length=80, pattern=r"^[a-z0-9_-]+$")
     capabilities: list[str] | None = None
     theme_key: str | None = Field(default=None, pattern=r"^(kids|gaming)$")
     image_key: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9-]+$")
@@ -43,6 +48,7 @@ class ModelUpdate(BaseModel):
     hardware_version: str | None = Field(default=None, min_length=1, max_length=50)
     device_type_id: int | None = None
     firmware_target: str | None = None
+    firmware_program_key: str | None = Field(default=None, max_length=80, pattern=r"^[a-z0-9_-]+$")
     capabilities: list[str] | None = None
     theme_key: str | None = Field(default=None, pattern=r"^(kids|gaming)$")
     image_key: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9-]+$")
@@ -58,12 +64,20 @@ def serialize_model(db, model):
                 "device_type_id",
                 "hardware_version",
                 "firmware_target",
+                "firmware_program_key",
                 "theme_key",
                 "image_key",
             )
         },
         "capabilities": model_capabilities(db, model),
     }
+
+
+def program_target(db, key):
+    program = db.get(FirmwareProgram, key)
+    if program is None:
+        raise HTTPException(422, 'Select an existing firmware program.')
+    return PROFILES[program.profile].project
 
 
 def validate_model(db, dtype_id, target):
@@ -96,9 +110,6 @@ class InventoryCreate(BaseModel):
     name: str | None = None
 
 
-from pydantic import Field
-
-
 class SessionPolicy(BaseModel):
     months: int = Field(strict=True, ge=1, le=12)
 
@@ -108,6 +119,83 @@ router = APIRouter(
     tags=["admin"],
     dependencies=[Depends(require_admin)],
 )
+
+
+class FirmwareDetails(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    key: str = Field(pattern=r'^[a-z0-9_-]+$', max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default='', max_length=500)
+    profile: Literal['lily_led_strip', 'lily_v2']
+    variables: dict[str, StrictInt] = Field(default_factory=dict)
+    revision: int | None = Field(default=None, ge=1)
+
+
+@router.get('/firmware-programs')
+def firmware_programs(db: Session = Depends(get_db)):
+    return {
+        'profiles': [serialize_profile(key, profile) for key, profile in PROFILES.items()],
+        'programs': [serialize_program(program) for program in
+                     db.scalars(select(FirmwareProgram).order_by(FirmwareProgram.name, FirmwareProgram.key))],
+    }
+
+
+@router.get('/firmware-programs/{key}/source')
+def firmware_program_source(key: str, db: Session = Depends(get_db)):
+    program = db.get(FirmwareProgram, key)
+    if program is None or program.archive is None:
+        raise HTTPException(404, 'No source ZIP was uploaded for this program.')
+    return Response(
+        program.archive, media_type='application/zip',
+        headers={'Content-Disposition': f'attachment; filename="{program.key}.zip"', 'Cache-Control': 'no-store'},
+    )
+
+
+@router.put('/firmware-programs/{key}')
+def publish_firmware_program(
+    key: str, details: str = Form(max_length=8192), archive: UploadFile | None = File(default=None),
+    actor: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    from app.services.access_audit import audit
+
+    if actor._access.auth_method != 'portal':
+        raise HTTPException(403, 'Firmware publishing requires a portal session.')
+    try:
+        payload = FirmwareDetails.model_validate_json(details)
+    except ValidationError:
+        raise HTTPException(422, 'Check the program name, key, build profile and integer variables.') from None
+    if key != payload.key:
+        raise HTTPException(422, 'Program key does not match the request.')
+    variables = validate_variables(PROFILES[payload.profile], payload.variables)
+    data = archive.file.read(MAX_ARCHIVE_BYTES + 1) if archive is not None else None
+    files = validate_archive(data) if data is not None else None
+    program = db.scalar(select(FirmwareProgram).where(FirmwareProgram.key == key).with_for_update())
+    if program is None:
+        if payload.revision is not None:
+            raise HTTPException(409, 'Reload the firmware library and retry.')
+        program = FirmwareProgram(key=key, profile=payload.profile, revision=1, source_files=[])
+        db.add(program)
+    else:
+        if payload.revision != program.revision:
+            raise HTTPException(409, 'This program has changed. Reopen it before saving.')
+        if payload.profile != program.profile:
+            raise HTTPException(422, 'Create a new program to use a different build profile.')
+        program.revision += 1
+    program.name = payload.name
+    program.description = payload.description
+    program.variables = variables
+    if data is not None:
+        program.archive = data
+        program.source_files = files
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, 'A program with this key already exists.') from None
+    audit(db, actor.id, 'firmware.publish', f'{key}:{program.revision}')
+    db.commit()
+    return serialize_program(program)
 
 
 @router.get("/device-models")
@@ -127,8 +215,10 @@ def device_features():
 def create_model(payload: ModelCreate, db: Session = Depends(get_db)):
     if db.get(DeviceModel, payload.key):
         raise HTTPException(409, "Model key already exists")
-    validate_model(db, payload.device_type_id, payload.firmware_target)
     values = payload.model_dump()
+    if payload.firmware_program_key:
+        values['firmware_target'] = program_target(db, payload.firmware_program_key)
+    validate_model(db, payload.device_type_id, values['firmware_target'])
     values["capabilities"] = validate_capabilities(payload.capabilities)
     model = DeviceModel(**values)
     db.add(model)
@@ -144,8 +234,17 @@ def update_model(key: str, payload: ModelUpdate, db: Session = Depends(get_db)):
     if not model:
         raise HTTPException(404, "Model not found")
     values = payload.model_dump(exclude_unset=True)
-    if any(value is None for field, value in values.items() if field not in {"capabilities", "theme_key", "image_key"}):
+    if any(value is None for field, value in values.items()
+           if field not in {'capabilities', 'theme_key', 'image_key', 'firmware_program_key'}):
         raise HTTPException(422, "Model fields cannot be null")
+    program_key = values.get('firmware_program_key', model.firmware_program_key)
+    if 'firmware_program_key' in values and not program_key and model.firmware_program_key:
+        raise HTTPException(422, 'Choose a firmware program for this product.')
+    if program_key:
+        target = program_target(db, program_key)
+        if 'firmware_target' in values and 'firmware_program_key' not in values and target != values['firmware_target']:
+            raise HTTPException(422, 'Firmware target must match the linked program.')
+        values['firmware_target'] = target
     if model_in_use(db, model) and any(
         field in values and values[field] != getattr(model, field)
         for field in ("device_type_id", "hardware_version", "firmware_target")
@@ -280,11 +379,11 @@ def usb_device(db, actor, board):
 
 @router.get('/usb-flash/models')
 def usb_flash_models(actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    from app.services.usb_firmware import TARGETS
-
     require_usb_access(actor)
-    return [{'key': model.key, 'name': model.name} for model in db.scalars(
-        select(DeviceModel).where(DeviceModel.key.in_(TARGETS)).order_by(DeviceModel.name)
+    return [{'key': model.key, 'name': model.name, 'firmware_profile': profile} for model, profile in db.execute(
+        select(DeviceModel, FirmwareProgram.profile)
+        .join(FirmwareProgram, DeviceModel.firmware_program_key == FirmwareProgram.key)
+        .order_by(DeviceModel.name)
     )]
 
 
@@ -300,7 +399,9 @@ def usb_flash_device(serial_number: str, mac: str = Query(...), actor: User = De
         raise HTTPException(422, 'Invalid USB board identity.') from None
     device, binding = usb_device(db, actor, board)
     model = associated_model(db, device)
+    program = program_for(db, model)
     return {'serial_number': device.serial_number, 'model_key': model.key if model else None,
+            'firmware_profile': program.profile if program else None,
             'name': model.name if model else device.model, 'owned': device.owner_id is not None,
             'factory_pending': bool(binding and binding.pending_mode == 'blank' and binding.pending_package)}
 
@@ -323,7 +424,8 @@ def usb_flash_recovery(mac: str, actor: User = Depends(get_current_user), db: Se
         raise HTTPException(404, 'Device not found in accessible inventory.')
     package = open_package(board.board_mac, binding.pending_package)
     return {'serial_number': device.serial_number, 'model_key': package['model_key'], 'name': device.name or device.model,
-            'mode': binding.pending_mode, 'partition_sha256': package['partition_sha256']}
+            'mode': binding.pending_mode, 'partition_sha256': package['partition_sha256'],
+            'firmware_profile': package.get('firmware_profile') or package['model_key']}
 
 
 @router.post('/usb-flash/package')
@@ -336,7 +438,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
     from app.services.device_inventory import create_inventory
     from app.services.provisioning_archive import stored_config
     from app.services.rbac import lock_security
-    from app.services.usb_firmware import FLASH_SIZE, TARGETS, build_package, open_package, require_builder, seal_package
+    from app.services.usb_firmware import FLASH_SIZE, build_package, open_package, require_builder, seal_package
 
     require_usb_access(actor, *(['inventory.create'] if payload.mode == 'blank' else []))
     response.headers['Cache-Control'] = 'no-store'
@@ -369,7 +471,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
             if payload.resume:
                 raise HTTPException(409, 'No pending factory package exists for this board.')
             model = db.get(DeviceModel, payload.model_key) if payload.model_key else None
-            if not model or model.key not in TARGETS:
+            if program_for(db, model) is None:
                 raise HTTPException(422, 'Choose a supported Lily model.')
             require_builder()
             result = create_inventory(db, model.device_type_id, model.key, usb_mac=mac)
@@ -398,19 +500,31 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
             return saved
         if payload.resume:
             raise HTTPException(409, 'No pending update exists for this USB board.')
-    if not model or model.key not in TARGETS:
-        raise HTTPException(422, 'No supported USB firmware target for this model.')
+    program = program_for(db, model)
+    if program is None:
+        raise HTTPException(422, 'Assign a firmware program to this product before flashing.')
     serial, key, device_id = device.serial_number, model.key, device.id
+    program_key, revision = program.key, program.revision
     archived = stored_config(db, device_id)
+    profile, variables, archive = program.profile, program.variables, program.archive
     db.commit()
-    package = build_package(key, serial, archived['config_header'], factory=payload.mode == 'blank',
-                            partition_sha256=payload.partition_sha256)
+    package = build_package(
+        key, serial, archived['config_header'], factory=payload.mode == 'blank',
+        partition_sha256=payload.partition_sha256, profile_key=profile,
+        variables=variables, source_archive=archive,
+    )
+    lock_security(db)
+    current_product = db.get(DeviceModel, key)
+    current_program = program_for(db, current_product)
+    if not current_program or current_program.key != program_key or current_program.revision != revision:
+        raise HTTPException(409, 'The product firmware changed during the build. Try flashing again.')
     package['completion_token'] = secrets.token_hex(32)
     if payload.mode == 'blank':
-        lock_security(db)
         binding = db.get(UsbProvisioning, mac)
         device = db.get(Device, device_id)
-        if not binding or binding.device_id != device_id or not device or device.owner_id is not None or device.lifecycle_status != 'INVENTORY':
+        current_model = associated_model(db, device) if device else None
+        if (not binding or binding.device_id != device_id or not current_model or current_model.key != key
+                or device.owner_id is not None or device.lifecycle_status != 'INVENTORY'):
             raise HTTPException(409, 'The pending factory device changed during the build.')
         if binding.pending_package:
             saved = open_package(mac, binding.pending_package)
@@ -420,7 +534,6 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
         binding.pending_mode = 'blank'
         db.commit()
     else:
-        lock_security(db)
         current, binding = usb_device(db, actor, payload)
         require_mutable(current)
         require_cleanup_complete(db, current)

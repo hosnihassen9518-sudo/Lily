@@ -72,3 +72,29 @@ See [0.8.0 provisioning, login duration, Wi-Fi changes, and account reset](../do
 ## Version 0.9.0 access control
 
 See [../docs/access-control.md](../docs/access-control.md) for RBAC, sessions, API access, rate limits and upgrade instructions.
+
+## Firmware library and USB flashing
+
+Open **Firmware Library** to manage the programs shared by products. The
+initial library includes RGB Light and Light + Music, using Lily's existing
+ESP32-S3 16 MiB build profiles and partition layouts. Assign a program in
+**Products** when creating a product or editing a compatible existing product.
+For example, Bear and Rabbit can both select Light + Music while a gaming light
+selects RGB Light. Use a product's **Flash over USB** action for a blank or
+existing board. USB access requires a browser with Web Serial support.
+
+The `firmware.publish` permission allows trusted firmware developers to edit
+programs and publish source that runs on devices with factory credentials. The
+built-in Superuser role includes it. Changes to numeric variables such as GPIO
+pins, LED count, and heartbeat interval take effect the next time a device is
+flashed. Custom integer macros use the `LILY_USER_` prefix and must be referenced
+by the firmware source.
+
+To upload source, ZIP the contents of a Lily-compatible PlatformIO project.
+Put `src/`, optional `include/`, and vendored C/C++ libraries under
+`lib/<library>/src/` at the archive root. The portal stores the ZIP for download.
+The builder uses those source trees with the selected Lily profile, its
+PlatformIO configuration and its dependencies. It generates `device_config.h`
+for each device. Keep generated credentials, local build output, and Git
+metadata out of the archive. Local project configuration and scripts in the
+ZIP are preserved for download. They are skipped by the portal's build.

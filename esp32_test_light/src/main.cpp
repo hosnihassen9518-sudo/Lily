@@ -6,7 +6,7 @@
 #include <LittleFS.h>
 #include <time.h>
 
-#include "device_config.h"
+#include "lily_factory_config.h"
 #ifdef LILY_LED_STRIP
 #include <Adafruit_NeoPixel.h>
 #ifndef LED_COUNT
@@ -454,7 +454,7 @@ void loop() {
       lastScheduleCheck = millis(); executeSchedulesIfDue();
     }
 
-    if (millis() - lastHeartbeat > 30000) {
+    if (millis() - lastHeartbeat > LILY_HEARTBEAT_MS) {
       lastHeartbeat = millis();
       publishHeartbeat();
     }

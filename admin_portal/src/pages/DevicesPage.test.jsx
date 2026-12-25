@@ -5,7 +5,7 @@ import { render,screen,fireEvent,waitFor,cleanup } from '@testing-library/react'
 import DevicesPage from './DevicesPage';
 import {api} from '../services/api';
 vi.mock('../context/AuthContext',()=>({useAuth:()=>({can:()=>true})}));
-vi.mock('../services/api',()=>({api:{devices:vi.fn(async()=>[]),deviceTypes:vi.fn(async()=>[{id:1,name:'Light'}]),deviceModels:vi.fn(async()=>[{key:'test',name:'Test light',device_type_id:1}]),generateDevice:vi.fn(),usbFlashModels:vi.fn(async()=>[{key:"lily_v2",name:"Lily Light + Speaker"}])}}));
+vi.mock('../services/api',()=>({api:{devices:vi.fn(async()=>[]),deviceTypes:vi.fn(async()=>[{id:1,name:'Light'}]),deviceModels:vi.fn(async()=>[{key:'test',name:'Test light',device_type_id:1}]),generateDevice:vi.fn()}}));
 afterEach(()=>{cleanup();vi.clearAllMocks();});
 describe('one-time factory credentials',()=>{
  it('keeps creation open while pending and preserves the result when reopened',async()=>{
@@ -52,13 +52,4 @@ it('refreshes available models when factory creation is reopened',async()=>{
  fireEvent.change(container.querySelector('select'),{target:{value:'1'}});
  await screen.findByText('New model');
  expect(screen.queryByText('Test light')).toBeNull();
-});
-
-
-it('opens model-first COM provisioning from Add device', async () => {
- api.devices.mockResolvedValue([]);
- render(<DevicesPage/>);
- fireEvent.click(screen.getByRole('button',{name:'Add device'}));
- await screen.findByRole('option',{name:'Lily Light + Speaker'});
- expect(screen.getByRole('button',{name:'Connect COM port'}).disabled).toBe(true);
 });

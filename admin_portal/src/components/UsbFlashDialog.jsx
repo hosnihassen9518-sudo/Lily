@@ -3,7 +3,7 @@ import { api } from "../services/api";
 import { closeBoard, connectBoard, factoryImageMatches, validatePackage, verifyBoot, verifyResume, writeFirmware } from "../services/usbFlash";
 import Modal from "./Modal";
 
-export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly = false, onClose, onComplete }) {
+export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly = false, product, onClose, onComplete }) {
   const session = useRef(null);
   const mounted = useRef(true);
   const running = useRef(false);
@@ -11,7 +11,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   const [device, setDevice] = useState(null);
   const [recovery, setRecovery] = useState(null);
   const [models, setModels] = useState([]);
-  const [modelKey, setModelKey] = useState("");
+  const [modelKey, setModelKey] = useState(product?.key ?? "");
   const [loadingModels, setLoadingModels] = useState(factoryOnly);
   const [modelLoadError, setModelLoadError] = useState("");
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -97,11 +97,16 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
           throw new Error("Reconnect the same Lily board to continue the reset update.");
         }
         const known = pending ?? (detected.kind === "existing" ? await api.usbFlashDevice(detected.serial_number, detected.mac) : null);
-        const available = allowFactory && !factoryOnly ? await api.usbFlashModels() : null;
+        if (product && known && known.model_key !== product.key) {
+          throw new Error(known.model_key
+            ? `This board belongs to ${known.name}. Open that product to flash it.`
+            : "This board has no product assigned in inventory.");
+        }
+        const available = allowFactory && !factoryOnly && !product ? await api.usbFlashModels() : null;
         setDevice(known);
         setRecovery(pending);
         if (available) setModels(available);
-        if (!factoryOnly) setModelKey(known?.model_key ?? "");
+        if (!factoryOnly && !product) setModelKey(known?.model_key ?? "");
         setBoard(known?.factory_pending ? { ...detected, kind: "unknown" } : detected);
       } catch (err) {
         await disconnect().catch(() => {});
@@ -154,7 +159,9 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         const pkg = await api.usbFlashPackage(payload);
         if (typeof pkg.completion_token !== "string" || !pkg.completion_token) throw new Error("The firmware package has no completion token.");
         if (!mounted.current) return;
-        const files = await validatePackage(pkg, board, selectedMode, modelKey);
+        const profile = device?.firmware_profile ?? product?.firmware_profile
+          ?? models.find((model) => model.key === modelKey)?.firmware_profile;
+        const files = await validatePackage(pkg, board, selectedMode, modelKey, profile);
         let alreadyWritten = false;
         if (payload.resume && selectedMode === "blank") {
           setProgress("Checking the previous factory write…");
@@ -203,7 +210,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   }
 
   return (
-    <Modal title={factoryOnly ? "Add device" : "Flash Lily over USB"} onClose={dismiss}>
+    <Modal title={product ? `Flash ${product.name} over USB` : factoryOnly ? "Add device" : "Flash Lily over USB"} onClose={dismiss}>
       <div className="form-grid" aria-busy={busy}>
         {factoryOnly && !completion && (
           <>
@@ -239,13 +246,14 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         ) : <p>{board.chip} · 16 MB flash · {board.mac}</p>)}
         {board?.kind === "blank" && <p>{factoryOnly
           ? "Blank board verified. Push configuration to install the selected model’s firmware and assign its factory serial."
-          : "Blank board verified. Choose the Lily model to create its factory identity."}</p>}
+          : product ? "Blank board verified. Flash firmware to create its factory identity."
+            : "Blank board verified. Choose the Lily model to create its factory identity."}</p>}
         {factoryOnly && board?.kind === "existing" && <p>This board is already in inventory. Use Flash over USB for firmware updates.</p>}
         {factoryOnly && board && board.kind !== "existing" && device?.model_key && device.model_key !== modelKey
           && <p>This board has pending setup for {device.name}. Disconnect and select that model to resume.</p>}
         {board?.kind === "unknown" && <p>This board contains unrecognized flash data. It can only continue a previously prepared factory flash for this board.</p>}
         {board && board.kind !== "existing" && !allowFactory && <p>Your role cannot create factory devices.</p>}
-        {!factoryOnly && board && board.kind !== "existing" && allowFactory && (
+        {!factoryOnly && !product && board && board.kind !== "existing" && allowFactory && (
           <label>
             Lily model
             <select value={modelKey} onChange={(event) => setModelKey(event.target.value)} disabled={busy || device?.factory_pending}>
@@ -285,7 +293,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
           {!board && !completion && (!resetTarget || resetReady) && <button type="button" className="primary-button" onClick={connect} disabled={busy || (factoryOnly && !modelKey)}>{factoryOnly ? "Connect COM port" : "Connect USB"}</button>}
           {!board && !completion && resetTarget && !resetReady && <button type="button" className="primary-button" onClick={() => perform(() => checkReset(resetTarget))} disabled={busy}>Check reset</button>}
           {board?.kind === "existing" && !recovery && mode === "reset" && !resetReady && <button type="button" className="primary-button" onClick={requestReset} disabled={busy || !resetConfirmed}>Reset device</button>}
-          {factoryOnly && board && <button type="button" className="secondary-button" disabled={busy} onClick={disconnectDetectedBoard}>Disconnect</button>}
+          {board && <button type="button" className="secondary-button" disabled={busy} onClick={disconnectDetectedBoard}>Disconnect</button>}
           {factoryOnly && canPush && <button type="button" className="primary-button" onClick={flash} disabled={busy}>
             {board.kind === "unknown" ? "Resume configuration push" : "Push configuration"}
           </button>}

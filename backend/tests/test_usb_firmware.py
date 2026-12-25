@@ -13,7 +13,7 @@ def test_factory_package_retries_keep_one_identity(client, db, admin, owner, mon
     seed_models(db)
     builds = []
 
-    def build(model_key, serial, header, *, factory, partition_sha256):
+    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive):
         assert f'#define DEVICE_SERIAL "{serial}"' in header
         builds.append(serial)
         return {'serial_number': serial, 'model_key': model_key, 'segments': []}
@@ -97,7 +97,7 @@ def test_interrupted_update_reuses_staged_image_and_identity(client, db, admin, 
     payload = {**BOARD, 'mode': 'keep', 'serial_number': serial, 'partition_sha256': digest}
     calls = []
 
-    def build(model_key, serial, header, *, factory, partition_sha256):
+    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive):
         assert not factory
         calls.append(serial)
         return {'serial_number': serial, 'model_key': model_key, 'partition_sha256': partition_sha256,

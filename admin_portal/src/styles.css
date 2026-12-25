@@ -710,3 +710,20 @@ button:disabled {cursor:not-allowed;opacity:.55;}
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.firmware-form-section {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+fieldset.firmware-form-section {
+  border: 1px solid var(--border, #d5dbe3);
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.firmware-source-files {
+  max-height: 12rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

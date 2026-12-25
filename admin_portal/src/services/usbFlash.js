@@ -167,17 +167,21 @@ function decode(data) {
   return Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
 }
 
-export async function validatePackage(pkg, board, mode, modelKey) {
+export async function validatePackage(pkg, board, mode, modelKey, expectedProfile = modelKey) {
   if (pkg.chip !== board.chip || pkg.flash_size !== board.flash_size || pkg.model_key !== modelKey || !serialPattern.test(pkg.serial_number)) {
     throw new Error("Firmware package does not match the selected model and board.");
   }
   if (mode !== "blank" && (pkg.serial_number !== board.serial_number || pkg.partition_sha256 !== board.partition_sha256)) {
     throw new Error("Firmware package does not match the existing identity and partition layout.");
   }
+  const firmwareProfile = pkg.firmware_profile ?? modelKey;
+  if (firmwareProfile !== expectedProfile || !["lily_led_strip", "lily_v2"].includes(firmwareProfile)) {
+    throw new Error("Firmware package has an unexpected build profile.");
+  }
   const segments = pkg.segments?.slice().sort((a, b) => a.address - b.address) ?? [];
   const allowed = mode === "blank" ? [0, PARTITION_ADDRESS, APP_ADDRESS] : [APP_ADDRESS];
   if (mode === "blank" && segments.some(({ address }) => address === OTA_ADDRESS)) allowed.splice(2, 0, OTA_ADDRESS);
-  if (mode === "blank" && modelKey === "lily_v2") allowed.push(0x610000);
+  if (mode === "blank" && firmwareProfile === "lily_v2") allowed.push(0x610000);
   if (segments.length !== allowed.length || segments.some(({ address }, index) => address !== allowed[index])) {
     throw new Error("Firmware package contains an unexpected flash region.");
   }

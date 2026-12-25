@@ -41,7 +41,7 @@ constexpr int musicTouch = XIAO_MUSIC_TOUCH_PIN;
 #endif
 
 namespace board {
-#ifdef LILY_V2
+#if defined(LILY_V2) && !defined(LILY_V2_CONFIG)
 constexpr int rgb = 18;
 constexpr int i2sBclk = 10;
 constexpr int i2sLrc = 40;

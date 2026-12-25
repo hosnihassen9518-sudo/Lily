@@ -995,7 +995,7 @@ void loop() {
 
     mqtt.loop();
 
-    const bool heartbeatDue = millis() - lastHeartbeat > 30000;
+    const bool heartbeatDue = millis() - lastHeartbeat > LILY_HEARTBEAT_MS;
     if (heartbeatDue) {
       lastHeartbeat = millis();
       publishHeartbeat();

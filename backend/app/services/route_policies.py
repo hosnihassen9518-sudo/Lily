@@ -3,6 +3,9 @@
 POLICIES = {
     "admin": {
         "inventory_list": "inventory.read",
+        "firmware_programs": "models.read",
+        "firmware_program_source": "firmware.publish",
+        "publish_firmware_program": "firmware.publish",
         "device_models": "models.read",
         "device_features": "models.read",
         "create_model": "models.create",

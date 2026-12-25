@@ -95,6 +95,14 @@ export const api = {
       "/admin/devices/export.csv" +
         (fields ? "?fields=" + encodeURIComponent(fields.join(",")) : ""),
     ),
+  firmwarePrograms: () => request("/admin/firmware-programs"),
+  firmwareSource: (key) => request(`/admin/firmware-programs/${encodeURIComponent(key)}/source`),
+  saveFirmwareProgram: (program, archive) => {
+    const body = new FormData();
+    body.append("details", JSON.stringify(program));
+    if (archive) body.append("archive", archive);
+    return request(`/admin/firmware-programs/${encodeURIComponent(program.key)}`, { method: "PUT", body });
+  },
   deviceModels: () => request("/admin/device-models"),
   deviceFeatures: () => request("/admin/device-features"),
   createDeviceModel: (payload) =>

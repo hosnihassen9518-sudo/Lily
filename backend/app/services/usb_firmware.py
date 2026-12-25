@@ -14,13 +14,10 @@ from fastapi import HTTPException
 
 from app.core.config import settings
 from app.services.provisioning_archive import cipher
+from app.services.firmware_programs import PROFILES, apply_variables, write_source
 
 
 FLASH_SIZE = 16 * 1024 * 1024
-TARGETS = {
-    'lily_led_strip': ('esp32_test_light', 'led_strip', 0x330000),
-    'lily_v2': ('esp32_device', 'lily_v2', 0x300000),
-}
 _build_lock = Lock()
 
 
@@ -36,9 +33,11 @@ def encode_segment(address, data):
             'sha256': hashlib.sha256(data).hexdigest()}
 
 
-def build_package(model_key, serial, header, *, factory, partition_sha256=None):
+def build_package(model_key, serial, header, *, factory, profile_key, variables,
+                  source_archive=None, partition_sha256=None):
     source = require_builder()
-    project_name, environment, max_app_size = TARGETS[model_key]
+    profile = PROFILES[profile_key]
+    project_name, environment = profile.project, profile.environment
     if not _build_lock.acquire(blocking=False):
         raise HTTPException(503, 'A Lily firmware build is running. Try again when it finishes.')
     try:
@@ -49,8 +48,18 @@ def build_package(model_key, serial, header, *, factory, partition_sha256=None):
                             ignore=shutil.ignore_patterns('.pio', 'tests', '*.local.h'))
             shutil.copytree(source / project_name, project, ignore=shutil.ignore_patterns(
                 '.pio', 'device_config*.h', '__pycache__', 'data'))
+            if source_archive is not None:
+                # The server owns PlatformIO configuration, dependencies and the partition table.
+                for folder in ('src', 'include', 'lib'):
+                    if (project / folder).exists():
+                        shutil.rmtree(project / folder)
+                write_source(source_archive, project)
             (project / 'include').mkdir(exist_ok=True)
-            (project / 'include' / 'device_config.h').write_text(header, encoding='utf-8')
+            defines = {name: spec[1] for name, spec in profile.variables.items()}
+            defines.update(variables)
+            if profile.factory_filesystem:
+                defines['LILY_V2_CONFIG'] = 1
+            (project / 'include' / 'device_config.h').write_text(apply_variables(header, defines), encoding='utf-8')
             command = [settings.firmware_pio, 'run', '-d', str(project), '-e', environment]
             # Compiler diagnostics may contain lines from the secret header.
             subprocess.run(command, check=True, timeout=600, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -62,7 +71,7 @@ def build_package(model_key, serial, header, *, factory, partition_sha256=None):
             if not factory and partition_sha256 != partition_digest:
                 raise HTTPException(409, 'The board partition layout does not match this firmware. No firmware was written.')
             app = (build / 'firmware.bin').read_bytes()
-            if len(app) > max_app_size or serial.encode('ascii') + b'\0' not in app:
+            if len(app) > profile.app_size or serial.encode('ascii') + b'\0' not in app:
                 raise ValueError('Firmware identity or size failed validation')
             segments = [encode_segment(0x10000, app)]
             if factory:
@@ -71,7 +80,7 @@ def build_package(model_key, serial, header, *, factory, partition_sha256=None):
                     raise ValueError('Expected a DIO bootloader for the supported ESP32-S3')
                 # Erased OTA metadata selects app0. Keep NVS and other regions erased.
                 segments = [encode_segment(0, bootloader), encode_segment(0x8000, partitions), *segments]
-                if model_key == 'lily_v2':
+                if profile.factory_filesystem:
                     (project / 'data').mkdir()
                     (project / 'data' / '.keep').touch()
                     subprocess.run([*command, '-t', 'buildfs'], check=True, timeout=120,
@@ -81,9 +90,9 @@ def build_package(model_key, serial, header, *, factory, partition_sha256=None):
                         raise ValueError('Unexpected factory LittleFS size')
                     segments.append(encode_segment(0x610000, filesystem))
             return {'serial_number': serial, 'model_key': model_key, 'chip': 'ESP32-S3',
-                    'flash_size': FLASH_SIZE, 'partition_sha256': partition_digest, 'segments': segments}
+                    'firmware_profile': profile_key, 'flash_size': FLASH_SIZE, 'partition_sha256': partition_digest, 'segments': segments}
     except (OSError, ValueError, subprocess.SubprocessError):
-        raise HTTPException(503, 'The server could not build the Lily firmware package. Check the PlatformIO installation.') from None
+        raise HTTPException(503, 'The server could not build the firmware package. Check the source bundle, the selected build profile and the PlatformIO installation.') from None
     finally:
         _build_lock.release()
 

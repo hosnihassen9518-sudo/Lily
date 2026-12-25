@@ -48,6 +48,27 @@ describe("admin USB flashing", () => {
     expect(usb.verifyBoot.mock.invocationCallOrder[0]).toBeLessThan(api.usbFlashComplete.mock.invocationCallOrder[0]);
   });
 
+  it("flashes a blank board using the selected product and its shared program profile", async () => {
+    usb.connectBoard.mockResolvedValue({ board: { ...hardware, kind: "blank" } });
+    render(<UsbFlashDialog product={{ key: "bear", name: "Bear", firmware_profile: "lily_v2" }}
+      allowFactory onClose={vi.fn()} />);
+    connect();
+    fireEvent.click(await screen.findByRole("button", { name: "Flash firmware" }));
+    await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: "bear", mode: "blank" });
+    expect(usb.validatePackage).toHaveBeenCalledWith(expect.anything(), expect.anything(), "blank", "bear", "lily_v2");
+  });
+
+  it("rejects a board from a different product before writing or requesting a reset", async () => {
+    usb.connectBoard.mockResolvedValue({ board: existing });
+    render(<UsbFlashDialog product={{ key: "bear", name: "Bear" }} allowFactory allowReset onClose={vi.fn()} />);
+    connect();
+    await screen.findByText("This board belongs to Lily Light + Speaker. Open that product to flash it.");
+    expect(screen.queryByRole("button", { name: "Flash firmware" })).toBeNull();
+    expect(api.usbFlashPackage).not.toHaveBeenCalled();
+    expect(api.usbFlashReset).not.toHaveBeenCalled();
+  });
+
   it("defaults to keeping identity and settings", async () => {
     usb.connectBoard.mockResolvedValue({ board: existing });
     render(<UsbFlashDialog onClose={vi.fn()} />);
