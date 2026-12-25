@@ -109,6 +109,12 @@ demo or other firmware, select its Lily model, confirm the erase, and choose
 package before erasing the board. Known Lily boards use the existing update
 or recovery flow. Updates require a matching partition layout.
 
+If an ESP32-S3 was written with an earlier factory package and Lily could
+not read its boot identity over native USB, reconnect through the board's
+**UART** or **COM** USB-to-UART connector if available. Resume the factory
+flash for the same board. When the installed image matches the staged
+package, Lily can verify it without rewriting flash.
+
 The **Flash log** at the bottom of the USB dialog shows board detection,
 server build stages, and USB write and verification progress. If a step
 fails, use **Copy log** before closing the dialog. Server build diagnostics

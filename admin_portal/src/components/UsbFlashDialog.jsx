@@ -53,7 +53,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
 
   const shownBoard = board ?? detectedBoard;
   const supported = board && board.kind !== "unsupported";
-  const canReplace = board?.kind === "unknown" && allowFactory &&
+  const canReplace = board?.kind === "unknown" && !board.serial_number && allowFactory &&
     (device?.status === "available" || device?.replace_flash === true);
   const showFactoryAction = supported && allowFactory && (
     board.kind === "blank" || (board.kind === "unknown" && (canReplace || device?.factory_pending))
@@ -270,23 +270,21 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         let alreadyWritten = false;
         if (payload.resume && selectedMode === "blank") {
           reportProgress("Checking the previous factory write…");
-          try {
-            await verifyResume(current.loader, flash_size, files);
-          } catch (err) {
-            // An earlier successful boot may have initialized NVS or the file
-            // system. In that case verify the installed image without writing.
-            if (device?.factory_pending && board.serial_number === pkg.serial_number &&
-                await factoryImageMatches(current.loader, files)) {
-              alreadyWritten = true;
-              reportProgress("Checking the previously written firmware at reboot…");
-              verifying = true;
-              await verifyBoot(current, pkg.serial_number);
-            } else if (err instanceof FactoryResumeConflict && pkg.replace_flash && canReplace && eraseConfirmed) {
+          // An earlier boot may have initialized NVS or the file system.
+          if (device?.factory_pending && (!board.serial_number || board.serial_number === pkg.serial_number) &&
+              await factoryImageMatches(current.loader, files)) {
+            alreadyWritten = true;
+            reportProgress("Checking the previously written firmware at reboot…");
+            verifying = true;
+            await verifyBoot(current, pkg.serial_number, reportProgress);
+          } else {
+            try {
+              await verifyResume(current.loader, flash_size, files);
+            } catch (err) {
+              if (!(err instanceof FactoryResumeConflict && pkg.replace_flash && canReplace && eraseConfirmed)) throw err;
               reportProgress("Checking for existing Lily firmware…");
               await requireReplaceableFlash(current);
               eraseFirst = true;
-            } else {
-              throw err;
             }
           }
         }
@@ -300,7 +298,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
           await writeFirmware(current, files, reportProgress);
           written = true;
           reportProgress("Flash verified. Checking Lily’s boot identity…");
-          await verifyBoot(current, pkg.serial_number);
+          await verifyBoot(current, pkg.serial_number, reportProgress);
         }
         const result = { mode: selectedMode, serial_number: pkg.serial_number, mac, completion_token: pkg.completion_token };
         setCompletion(result);

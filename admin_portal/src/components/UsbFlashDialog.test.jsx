@@ -45,7 +45,7 @@ describe("admin USB flashing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Flash firmware" }));
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
     expect(api.usbFlashPackage).toHaveBeenCalledWith({ diagnostic_id: expect.any(String), ...hardware, model_key: model.key, mode: "blank" });
-    expect(usb.verifyBoot).toHaveBeenCalledWith(expect.anything(), serial_number);
+    expect(usb.verifyBoot).toHaveBeenCalledWith(expect.anything(), serial_number, expect.any(Function));
     expect(api.usbFlashComplete).toHaveBeenCalledWith({ mac: hardware.mac, serial_number, mode: "blank", completion_token: "staged-package-token" });
     expect(usb.verifyBoot.mock.invocationCallOrder[0]).toBeLessThan(api.usbFlashComplete.mock.invocationCallOrder[0]);
   });
@@ -148,14 +148,17 @@ describe("admin USB flashing", () => {
 
   it("confirms a previously booted matching factory image without overwriting initialized data", async () => {
     usb.connectBoard.mockResolvedValue({ board: existing });
-    api.usbFlashDevice.mockResolvedValue({ model_key: model.key, name: model.name, factory_pending: true });
-    usb.verifyResume.mockRejectedValue(new Error("NVS has been initialized"));
+    api.usbFlashDevice.mockResolvedValue({ model_key: model.key, name: model.name, factory_pending: true, replace_flash: true });
     usb.factoryImageMatches.mockResolvedValue(true);
     render(<UsbFlashDialog allowFactory onClose={vi.fn()} />);
     connect();
-    fireEvent.click(await screen.findByRole("button", { name: "Resume factory flash" }));
+    const resume = await screen.findByRole("button", { name: "Resume factory flash" });
+    expect(screen.queryByRole("checkbox", { name: /confirm Lily can erase/ })).toBeNull();
+    fireEvent.click(resume);
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
     expect(usb.verifyBoot).toHaveBeenCalled();
+    expect(usb.verifyResume).not.toHaveBeenCalled();
+    expect(usb.eraseFactoryFlash).not.toHaveBeenCalled();
     expect(usb.writeFirmware).not.toHaveBeenCalled();
   });
 

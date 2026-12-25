@@ -436,6 +436,7 @@ void connectStoredWifi() {
 
 void setup() {
   Serial.begin(115200);
+  beginLilyUsbIdentity();
   delay(500);
   Serial.printf("Lily boot: serial=%s reset_reason=%d / heap=%lu / firmware=%s\n", DEVICE_SERIAL, (int)esp_reset_reason(), (unsigned long)ESP.getFreeHeap(), FIRMWARE_VERSION);
 
@@ -470,9 +471,7 @@ void setup() {
 }
 
 void loop() {
-#if defined(ARDUINO_XIAO_ESP32C3) || defined(ARDUINO_XIAO_ESP32C6)
   if (storageReady) pollLilyUsbIdentity();
-#endif
   pollDeviceLifecycle();
   pollBleProvisioning();
 

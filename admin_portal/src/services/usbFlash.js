@@ -401,16 +401,13 @@ export async function writeFirmware(session, fileArray, progress) {
   });
 }
 
-async function readBootIdentity(port, serial, timeoutMs, onListen, requestIdentity = false) {
-  if (!port.readable || (requestIdentity && !port.writable)) {
+async function readBootIdentity(port, serial, timeoutMs, onListen) {
+  if (!port.readable || !port.writable) {
     throw new DOMException("The serial port disconnected.", "NetworkError");
   }
   const reader = port.readable.getReader();
-  const writer = requestIdentity ? port.writable.getWriter() : null;
+  const writer = port.writable.getWriter();
   const query = new TextEncoder().encode("LILY?\n");
-  const poll = writer && setInterval(() => {
-    if (writer.desiredSize > 0) writer.write(query).catch(() => {});
-  }, 300);
   const decoder = new TextDecoder();
   let buffer = "";
   const reading = (async () => {
@@ -423,21 +420,29 @@ async function readBootIdentity(port, serial, timeoutMs, onListen, requestIdenti
     }
   })();
   reading.catch(() => {});
+  let poll;
   let timeout;
   try {
     await onListen?.();
+    poll = setInterval(() => {
+      if (writer.desiredSize > 0) writer.write(query).catch(() => {});
+    }, 300);
     return await Promise.race([reading, new Promise((resolve) => { timeout = setTimeout(() => resolve(false), timeoutMs); })]);
   } finally {
     clearInterval(poll);
     clearTimeout(timeout);
-    writer?.releaseLock();
+    writer.releaseLock();
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
 
-async function verifyXiaoBoot(session, serial) {
-  const { port, transport } = session;
+export async function verifyBoot(session, serial, progress = () => {}) {
+  const { port, transport, board, loader } = session;
+  const s3Native = board?.board_type === DEFAULT_BOARD && loader?.usesUsbJtagSerial?.();
+  const nativeUsb = s3Native || USB_BOARDS[board?.board_type]?.xiao;
+  await transport.disconnect();
+
   const deadline = Date.now() + 35000;
   let reset = true;
   while (Date.now() < deadline) {
@@ -445,31 +450,29 @@ async function verifyXiaoBoot(session, serial) {
     try {
       await port.open({ baudRate: 115200 });
       opened = true;
-      const onListen = reset ? () => resetBoard(transport) : undefined;
+      const onListen = reset ? () => {
+        progress("Resetting the board and listening for Lily at 115200 baud…");
+        return resetBoard(transport);
+      } : undefined;
       reset = false;
-      if (await readBootIdentity(port, serial, Math.min(8000, deadline - Date.now()), onListen, true)) return;
+      const timeLeft = deadline - Date.now();
+      if (await readBootIdentity(port, serial, nativeUsb ? Math.min(8000, timeLeft) : timeLeft, onListen)) {
+        progress("Received the expected Lily boot identity.");
+        return;
+      }
     } catch (error) {
-      // The native USB serial interface can disappear during the reset.
-      if (error.name !== "NetworkError" && error.name !== "InvalidStateError") throw error;
+      // The serial interface can disappear or replace its streams during reset.
+      if (!isSerialInterruption(error) && error.name !== "InvalidStateError") throw error;
     } finally {
       if (opened) await port.close().catch(() => {});
     }
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (Date.now() < deadline) {
+      progress("Waiting for the USB port to reconnect and report Lily’s identity…");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
   }
-  throw new Error("The XIAO firmware was written, but Lily’s boot identity was not detected. Tap RESET without holding BOOT, then reconnect and resume the flash.");
-}
-
-export async function verifyBoot(session, serial) {
-  await session.transport.disconnect();
-  if (USB_BOARDS[session.board?.board_type]?.xiao) {
-    await verifyXiaoBoot(session, serial);
-    return;
-  }
-  await session.port.open({ baudRate: 115200 });
-  try {
-    const booted = await readBootIdentity(session.port, serial, 35000, () => resetBoard(session.transport));
-    if (!booted) throw new Error("Flash verified, but the expected Lily identity did not appear after reboot.");
-  } finally {
-    await session.port.close();
-  }
+  const recovery = s3Native
+    ? "For a previously staged ESP32-S3 package, connect through the board’s USB-to-UART port if available, then resume."
+    : "Tap RESET without holding BOOT, then reconnect and resume.";
+  throw new Error(`Flash verified, but the expected Lily identity did not appear after reboot. ${recovery}`);
 }

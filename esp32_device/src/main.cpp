@@ -894,6 +894,7 @@ bool provisionOverBle(const BleWifiRequest& request,String& detail) { return pro
 
 void setup() {
   Serial.begin(115200);
+  beginLilyUsbIdentity();
   delay(500);
 
   pixel.begin();
@@ -951,9 +952,7 @@ void setup() {
 }
 
 void loop() {
-#if defined(ARDUINO_XIAO_ESP32C3) || defined(ARDUINO_XIAO_ESP32C6)
   pollLilyUsbIdentity();
-#endif
   pollDeviceLifecycle();
   pollBleProvisioning();
   if(allowsUserFileMutation(deviceResetPending()))webServer.handleClient();

@@ -240,25 +240,59 @@ describe("USB flash guards", () => {
     await expect(validatePackage({ ...pkg, segments: wrongChip }, target, "blank", "lily_v2")).rejects.toThrow();
   });
 
-  it("reopens the XIAO USB port after re-enumeration and queries the running Lily identity", async () => {
-    const port = { readable: null, writable: null, close: vi.fn(async () => {
-      port.readable = null;
-      port.writable = null;
-    }) };
-    port.open = vi.fn()
-      .mockRejectedValueOnce(new DOMException("USB disconnected", "NetworkError"))
-      .mockImplementationOnce(async () => {
-        let input;
-        port.readable = new ReadableStream({ start(controller) { input = controller; } });
-        port.writable = new WritableStream({ write(data) {
-          expect(new TextDecoder().decode(data)).toBe("LILY?\n");
-          input.enqueue(encoder.encode(`Lily identity: serial=${serial}\r\n`));
-        } });
-      });
-    const transport = { disconnect: vi.fn(), setDTR: vi.fn(), setRTS: vi.fn() };
-    await verifyBoot({ port, transport, board: { board_type: "xiao_esp32_c3" } }, serial);
-    expect(port.open).toHaveBeenCalledTimes(2);
-    expect(port.close).toHaveBeenCalledTimes(1);
+  it.each(["esp32_s3", "xiao_esp32_c3", "xiao_esp32_c6"])(
+    "reopens %s after USB re-enumeration and requests the running firmware identity",
+    async (board_type) => {
+      const port = { readable: null, writable: null, close: vi.fn(async () => {
+        port.readable = null;
+        port.writable = null;
+      }) };
+      port.open = vi.fn()
+        .mockRejectedValueOnce(new DOMException("USB disconnected", "NetworkError"))
+        .mockImplementationOnce(async () => {
+          port.readable = new ReadableStream();
+          port.writable = new WritableStream();
+        })
+        .mockImplementationOnce(async () => {
+          let input;
+          port.readable = new ReadableStream({ start(controller) { input = controller; } });
+          port.writable = new WritableStream({ write(data) {
+            expect(new TextDecoder().decode(data)).toBe("LILY?\n");
+            input.enqueue(encoder.encode("Lily identity: serial=LILY-1111111111111111\r\n"));
+            input.enqueue(encoder.encode("Lily identity: "));
+            input.enqueue(encoder.encode(`serial=${serial}\r\n`));
+          } });
+        });
+      const transport = {
+        disconnect: vi.fn(), setDTR: vi.fn(),
+        setRTS: vi.fn()
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValueOnce(new DOMException("USB disconnected during reset", "NetworkError")),
+      };
+      const loader = { usesUsbJtagSerial: () => board_type === "esp32_s3" };
+      await verifyBoot({ port, transport, loader, board: { board_type } }, serial);
+      expect(port.open).toHaveBeenCalledTimes(3);
+      expect(port.close).toHaveBeenCalledTimes(2);
+      expect(transport.setDTR).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("accepts the one-time boot identity from previously flashed S3 firmware on UART", async () => {
+    let input;
+    const port = {
+      readable: new ReadableStream({ start(controller) { input = controller; } }),
+      writable: new WritableStream(),
+      open: vi.fn(async () => {}), close: vi.fn(async () => {}),
+    };
+    const transport = {
+      disconnect: vi.fn(), setDTR: vi.fn(), setRTS: vi.fn(async (reset) => {
+        if (!reset) input.enqueue(encoder.encode(`Lily identity: serial=${serial}\n`));
+      }),
+    };
+    const progress = vi.fn();
+    await verifyBoot({ port, transport, board: { board_type: "esp32_s3" } }, serial, progress);
+    expect(port.open).toHaveBeenCalledTimes(1);
+    expect(progress).toHaveBeenCalledWith("Received the expected Lily boot identity.");
   });
 
   it("validates the app-only update and refuses wrong identity, region, layout and checksum", async () => {
