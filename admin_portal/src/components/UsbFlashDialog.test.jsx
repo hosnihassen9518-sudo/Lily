@@ -8,7 +8,7 @@ import * as usb from "../services/usbFlash";
 
 vi.mock("../services/api", () => ({ api: {
   usbFlashModels: vi.fn(), usbFlashDevice: vi.fn(), usbFlashFactoryStatus: vi.fn(), usbFlashRecovery: vi.fn(), usbFlashPackage: vi.fn(),
-  usbFlashReset: vi.fn(), usbFlashComplete: vi.fn(),
+  usbFlashBuildLog: vi.fn(), usbFlashReset: vi.fn(), usbFlashComplete: vi.fn(),
 } }));
 vi.mock("../services/usbFlash", async (importOriginal) => ({
   ...await importOriginal(),
@@ -28,6 +28,7 @@ beforeEach(() => {
   api.usbFlashRecovery.mockResolvedValue(null);
   api.usbFlashDevice.mockResolvedValue({ model_key: model.key, name: model.name, owned: true });
   api.usbFlashPackage.mockResolvedValue({ serial_number, completion_token: "staged-package-token" });
+  api.usbFlashBuildLog.mockResolvedValue({ entries: [] });
   api.usbFlashComplete.mockResolvedValue({ status: "completed" });
   usb.validatePackage.mockResolvedValue([]);
 });
@@ -43,7 +44,7 @@ describe("admin USB flashing", () => {
     fireEvent.change(select, { target: { value: model.key } });
     fireEvent.click(screen.getByRole("button", { name: "Flash firmware" }));
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "blank" });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ diagnostic_id: expect.any(String), ...hardware, model_key: model.key, mode: "blank" });
     expect(usb.verifyBoot).toHaveBeenCalledWith(expect.anything(), serial_number);
     expect(api.usbFlashComplete).toHaveBeenCalledWith({ mac: hardware.mac, serial_number, mode: "blank", completion_token: "staged-package-token" });
     expect(usb.verifyBoot.mock.invocationCallOrder[0]).toBeLessThan(api.usbFlashComplete.mock.invocationCallOrder[0]);
@@ -56,7 +57,7 @@ describe("admin USB flashing", () => {
     connect();
     fireEvent.click(await screen.findByRole("button", { name: "Flash firmware" }));
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: "bear", mode: "blank" });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ diagnostic_id: expect.any(String), ...hardware, model_key: "bear", mode: "blank" });
     expect(usb.validatePackage).toHaveBeenCalledWith(expect.anything(), expect.anything(), "blank", "bear", "lily_v2");
   });
 
@@ -81,7 +82,7 @@ describe("admin USB flashing", () => {
     expect(screen.getByText("Supported")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Flash firmware" }));
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...xiao, model_key: model.key, mode: "blank" });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ diagnostic_id: expect.any(String), ...xiao, model_key: model.key, mode: "blank" });
   });
 
   it("shows unsupported hardware without exposing flash or recovery actions", async () => {
@@ -106,7 +107,7 @@ describe("admin USB flashing", () => {
     expect((await screen.findByLabelText("Existing device")).value).toBe("keep");
     fireEvent.click(screen.getByRole("button", { name: "Flash firmware" }));
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "keep", serial_number, partition_sha256: "layout" });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ diagnostic_id: expect.any(String), ...hardware, model_key: model.key, mode: "keep", serial_number, partition_sha256: "layout" });
     expect(api.usbFlashReset).not.toHaveBeenCalled();
   });
 
@@ -140,7 +141,7 @@ describe("admin USB flashing", () => {
     connect();
     fireEvent.click(await screen.findByRole("button", { name: "Resume factory flash" }));
     await screen.findByText("Boot identity missing");
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "blank", resume: true });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ diagnostic_id: expect.any(String), ...hardware, model_key: model.key, mode: "blank", resume: true });
     expect(usb.verifyResume.mock.invocationCallOrder[0]).toBeLessThan(usb.writeFirmware.mock.invocationCallOrder[0]);
     expect(api.usbFlashComplete).not.toHaveBeenCalled();
   });
@@ -165,7 +166,7 @@ describe("admin USB flashing", () => {
     connect();
     fireEvent.click(await screen.findByRole("button", { name: "Resume firmware update" }));
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, mode: "keep", model_key: model.key, serial_number, partition_sha256: "layout", resume: true });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ diagnostic_id: expect.any(String), ...hardware, mode: "keep", model_key: model.key, serial_number, partition_sha256: "layout", resume: true });
     expect(usb.verifyResume).not.toHaveBeenCalled();
   });
 });
@@ -188,7 +189,7 @@ describe("Add device over COM", () => {
 
     fireEvent.click(push);
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "blank" });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ diagnostic_id: expect.any(String), ...hardware, model_key: model.key, mode: "blank" });
     expect(usb.verifyBoot.mock.invocationCallOrder[0]).toBeLessThan(api.usbFlashComplete.mock.invocationCallOrder[0]);
   });
 
@@ -204,10 +205,45 @@ describe("Add device over COM", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /confirm Lily can erase/ }));
     fireEvent.click(install);
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, mode: "blank", model_key: model.key, replace_flash: true });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ diagnostic_id: expect.any(String), ...hardware, mode: "blank", model_key: model.key, replace_flash: true });
     expect(usb.requireReplaceableFlash).toHaveBeenCalledBefore(api.usbFlashPackage);
     expect(usb.validatePackage).toHaveBeenCalledBefore(usb.eraseFactoryFlash);
     expect(usb.eraseFactoryFlash).toHaveBeenCalledBefore(usb.writeFirmware);
+  });
+
+  it("shows failed server build diagnostics without erasing or writing to the board", async () => {
+    const xiao = { ...hardware, board_type: "xiao_esp32_c6", chip: "ESP32-C6", flash_size: 4194304 };
+    usb.connectBoard.mockResolvedValue({ board: { ...xiao, kind: "unknown" } });
+    api.usbFlashFactoryStatus.mockResolvedValue({ status: "available" });
+    let rejectBuild;
+    api.usbFlashPackage.mockReturnValue(new Promise((_, reject) => { rejectBuild = reject; }));
+    api.usbFlashBuildLog
+      .mockResolvedValueOnce({ entries: [{ index: 1, message: "PlatformIO is compiling firmware." }] })
+      .mockResolvedValueOnce({ entries: [
+        { index: 2, message: "PlatformIO exited with code 1." },
+        { index: 3, message: "Compiler error at esp32_device/src/main.cpp:42." },
+      ] });
+    render(<UsbFlashDialog product={model} allowFactory onClose={vi.fn()} />);
+    connect();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /confirm Lily can erase/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Erase and install Lily" }));
+    const output = screen.getByLabelText("Flash log");
+    await waitFor(() => expect(output.value).toContain("[Server] PlatformIO is compiling firmware."), { timeout: 2500 });
+    rejectBuild(new Error("The server could not build the firmware package."));
+    await screen.findByText("The server could not build the firmware package.");
+
+    expect(output.value).toContain("[USB] Detected ESP32-C6, 4 MiB flash.");
+    expect(output.value).toContain("[Server] PlatformIO exited with code 1.");
+    expect(output.value).toContain("[Server] Compiler error at esp32_device/src/main.cpp:42.");
+    expect(output.value).toContain("[Error] The server could not build the firmware package.");
+    const [{ diagnostic_id }] = api.usbFlashPackage.mock.calls[0];
+    expect(api.usbFlashBuildLog).toHaveBeenNthCalledWith(1, diagnostic_id, 0, expect.any(AbortSignal));
+    expect(api.usbFlashBuildLog).toHaveBeenNthCalledWith(2, diagnostic_id, 1, expect.any(AbortSignal));
+    fireEvent.click(screen.getByRole("button", { name: "Copy log" }));
+    await screen.findByText("Log selected. Use your keyboard to copy it.");
+    expect(output.selectionEnd).toBe(output.value.length);
+    expect(usb.eraseFactoryFlash).not.toHaveBeenCalled();
+    expect(usb.writeFirmware).not.toHaveBeenCalled();
   });
 
   it("never erases when a prepared replacement cannot communicate with the board", async () => {
@@ -240,7 +276,7 @@ describe("Add device over COM", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /confirm Lily can erase/ }));
     fireEvent.click(resume);
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "blank", resume: true });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ diagnostic_id: expect.any(String), ...hardware, model_key: model.key, mode: "blank", resume: true });
     expect(usb.requireReplaceableFlash).toHaveBeenCalledBefore(usb.eraseFactoryFlash);
     expect(usb.eraseFactoryFlash).toHaveBeenCalledBefore(usb.writeFirmware);
   });

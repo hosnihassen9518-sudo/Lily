@@ -769,3 +769,29 @@ fieldset.firmware-form-section {
 .device-row-actions {
   grid-template-columns: repeat(3, 36px) 112px repeat(2, 36px);
 }
+
+.usb-flash-log {
+  border-top: 1px solid #e5e7eb;
+  padding-top: 12px;
+}
+
+.usb-flash-log-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.usb-flash-log textarea {
+  display: block;
+  resize: vertical;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: #1f2937;
+  background: #f9fafb;
+}
+
+.usb-flash-log p {
+  margin: 6px 0 0;
+  font-size: 12px;
+}

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
 import { FactoryResumeConflict, USB_BOARDS, closeBoard, connectBoard, eraseFactoryFlash, factoryImageMatches, requireReplaceableFlash, validatePackage, verifyBoot, verifyResume, writeFirmware } from "../services/usbFlash";
 import Modal from "./Modal";
+import UsbFlashLog from "./UsbFlashLog";
 
 export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly = false, product, onClose, onComplete }) {
   const remoteHttp = window.location.protocol === "http:"
@@ -26,6 +27,8 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   const [eraseConfirmed, setEraseConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
+  const [log, setLog] = useState([]);
+  const lastProgress = useRef("");
   const [error, setError] = useState("");
   const [completion, setCompletion] = useState(null);
   const [finished, setFinished] = useState(false);
@@ -67,15 +70,72 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
     await closeBoard(current);
   }
 
+  function appendLog(message, source = "USB", timestamp = Date.now()) {
+    const time = new Date(timestamp).toLocaleTimeString();
+    setLog((entries) => [...entries, `[${time}] [${source}] ${message}`].slice(-180));
+  }
+
+  function reportProgress(message) {
+    setProgress(message);
+    const milestone = message.replace(/· (\d+)%$/, (_, percent) => `· ${Math.floor(Number(percent) / 25) * 25}%`);
+    if (milestone !== lastProgress.current) {
+      appendLog(milestone);
+      lastProgress.current = milestone;
+    }
+  }
+
+  async function preparePackage(payload) {
+    const id = globalThis.crypto?.randomUUID?.();
+    if (!id) return api.usbFlashPackage(payload);
+    let after = 0;
+    let timer;
+    const pending = new AbortController();
+    async function readLog(signal) {
+      const result = await api.usbFlashBuildLog(id, after, signal);
+      if (signal.aborted) return;
+      for (const entry of result.entries) {
+        appendLog(entry.message, "Server", entry.timestamp);
+        after = entry.index;
+      }
+    }
+    async function poll() {
+      try {
+        await readLog(pending.signal);
+      } catch {
+        // Diagnostic polling never interrupts a firmware request.
+      }
+      if (!pending.signal.aborted) timer = setTimeout(poll, 3000);
+    }
+    timer = setTimeout(poll, 1000);
+    try {
+      return await api.usbFlashPackage({ ...payload, diagnostic_id: id });
+    } finally {
+      clearTimeout(timer);
+      pending.abort();
+      const final = new AbortController();
+      const deadline = setTimeout(() => final.abort(), 2000);
+      try {
+        await readLog(final.signal);
+      } catch {
+        appendLog("Server build diagnostics could not be retrieved.", "Server");
+      } finally {
+        clearTimeout(deadline);
+      }
+    }
+  }
+
   async function perform(action) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setError("");
+    lastProgress.current = "";
     try {
       await action();
     } catch (err) {
-      setError(err.name === "NotFoundError" ? "No USB port selected." : err.message || "USB operation failed.");
+      const message = err.name === "NotFoundError" ? "No USB port selected." : err.message || "USB operation failed.";
+      setError(message);
+      appendLog(message, "Error");
     } finally {
       if (!mounted.current) await disconnect().catch(() => {});
       running.current = false;
@@ -91,6 +151,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
       setDetectedBoard(null);
       setDevice(null);
       setRecovery(null);
+      appendLog("USB board disconnected.");
     });
   }
 
@@ -99,11 +160,13 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
     return perform(async () => {
       setDetectedBoard(null);
       setEraseConfirmed(false);
-      const next = await connectBoard(setProgress);
+      const next = await connectBoard(reportProgress);
       session.current = next;
       try {
         let detected = next.board;
         setDetectedBoard(detected);
+        const size = detected.flash_size ? `${detected.flash_size / (1024 * 1024)} MiB flash` : "flash size unavailable";
+        appendLog(`Detected ${detected.chip}, ${size}. ${detected.reason ?? `Flash state: ${detected.kind}.`}`);
         if (detected.kind === "unsupported") {
           setBoard(detected);
           return;
@@ -147,7 +210,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   }
 
   async function checkReset(target) {
-    setProgress("Waiting for Lily to finish its factory reset…");
+    reportProgress("Waiting for Lily to finish its factory reset…");
     const result = await api.usbFlashReset(target);
     if (result.status === "completed") setResetReady(true);
     else if (result.status !== "pending") throw new Error("Lily did not confirm the reset.");
@@ -164,9 +227,10 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   }
 
   async function finish(payload) {
-    setProgress("Saving the verified flash result…");
+    reportProgress("Saving the verified flash result…");
     const result = await api.usbFlashComplete(payload);
     if (result.status !== "completed") throw new Error("The inventory update was not confirmed. Save the verified result again.");
+    appendLog("Flash and reboot verified. Inventory updated.");
     setFinished(true);
     onComplete?.(payload.serial_number);
   }
@@ -188,15 +252,16 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
       let verifying = false;
       try {
         if (payload.replace_flash) {
-          setProgress("Checking for existing Lily firmware…");
+          reportProgress("Checking for existing Lily firmware…");
           await requireReplaceableFlash(current);
         }
-        setProgress("Preparing firmware for this board…");
-        const pkg = await api.usbFlashPackage(payload);
+        reportProgress("Preparing firmware for this board…");
+        const pkg = await preparePackage(payload);
         if (typeof pkg.completion_token !== "string" || !pkg.completion_token) throw new Error("The firmware package has no completion token.");
         if (!mounted.current) return;
         const profile = device?.firmware_profile ?? product?.firmware_profile
           ?? models.find((model) => model.key === modelKey)?.firmware_profile;
+        reportProgress("Validating the firmware package for the connected board…");
         const files = await validatePackage(pkg, board, selectedMode, modelKey, profile);
         if (payload.replace_flash && !pkg.replace_flash) {
           throw new Error("The prepared package does not authorize flash replacement. Reconnect before trying again.");
@@ -204,7 +269,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         let eraseFirst = Boolean(payload.replace_flash);
         let alreadyWritten = false;
         if (payload.resume && selectedMode === "blank") {
-          setProgress("Checking the previous factory write…");
+          reportProgress("Checking the previous factory write…");
           try {
             await verifyResume(current.loader, flash_size, files);
           } catch (err) {
@@ -213,11 +278,11 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
             if (device?.factory_pending && board.serial_number === pkg.serial_number &&
                 await factoryImageMatches(current.loader, files)) {
               alreadyWritten = true;
-              setProgress("Checking the previously written firmware at reboot…");
+              reportProgress("Checking the previously written firmware at reboot…");
               verifying = true;
               await verifyBoot(current, pkg.serial_number);
             } else if (err instanceof FactoryResumeConflict && pkg.replace_flash && canReplace && eraseConfirmed) {
-              setProgress("Checking for existing Lily firmware…");
+              reportProgress("Checking for existing Lily firmware…");
               await requireReplaceableFlash(current);
               eraseFirst = true;
             } else {
@@ -229,12 +294,12 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         if (!alreadyWritten) {
           writing = true;
           if (eraseFirst) {
-            setProgress("Erasing and checking the board’s flash…");
+            reportProgress("Erasing and checking the board’s flash…");
             await eraseFactoryFlash(current);
           }
-          await writeFirmware(current, files, setProgress);
+          await writeFirmware(current, files, reportProgress);
           written = true;
-          setProgress("Flash verified. Checking Lily’s boot identity…");
+          reportProgress("Flash verified. Checking Lily’s boot identity…");
           await verifyBoot(current, pkg.serial_number);
         }
         const result = { mode: selectedMode, serial_number: pkg.serial_number, mac, completion_token: pkg.completion_token };
@@ -370,6 +435,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
             </button>}
           {completion && !finished && <button type="button" className="primary-button" onClick={() => perform(() => finish(completion))} disabled={busy}>Save result</button>}
         </div>
+        <UsbFlashLog entries={log} />
       </div>
     </Modal>
   );

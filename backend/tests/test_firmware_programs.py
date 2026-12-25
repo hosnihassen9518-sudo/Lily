@@ -55,7 +55,7 @@ def test_uploaded_program_is_shared_by_products_and_flashes_with_product_identit
     assert publish(client, admin, edit).json()['revision'] == 2
     assert publish(client, admin, edit).status_code == 409
 
-    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type):
+    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type, report):
         assert factory and model_key == 'bear' and profile_key == 'lily_v2'
         assert f'#define DEVICE_SERIAL "{serial}"' in header
         assert '#define DEVICE_MODEL "Bear"' in header

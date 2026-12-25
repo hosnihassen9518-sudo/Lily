@@ -92,6 +92,8 @@ export const api = {
   usbFlashDevice: (serial, mac) => request(`/admin/usb-flash/devices/${encodeURIComponent(serial)}?mac=${encodeURIComponent(mac)}`),
   usbFlashFactoryStatus: (mac) => request(`/admin/usb-flash/factory/${encodeURIComponent(mac)}`),
   usbFlashRecovery: (mac) => request(`/admin/usb-flash/recovery/${encodeURIComponent(mac)}`),
+  usbFlashBuildLog: (id, after, signal) =>
+    request(`/admin/usb-flash/build-log/${encodeURIComponent(id)}?after=${after}`, { cache: "no-store", signal }),
   usbFlashPackage: (payload) => request("/admin/usb-flash/package", { method: "POST", body: JSON.stringify(payload), cache: "no-store" }),
   usbFlashReset: (payload) => request("/admin/usb-flash/reset", { method: "POST", body: JSON.stringify(payload) }),
   usbFlashComplete: (payload) => request("/admin/usb-flash/complete", { method: "POST", body: JSON.stringify(payload) }),

@@ -27,6 +27,7 @@ POLICIES = {
         "usb_flash_device": "inventory.change",
         "usb_flash_recovery": "inventory.change",
         "usb_flash_factory_status": "inventory.create",
+        "usb_flash_build_log": "inventory.change",
         "usb_flash_package": "inventory.change",
         "usb_flash_reset": "inventory.change",
         "usb_flash_complete": "inventory.change",

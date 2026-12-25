@@ -2,6 +2,7 @@ from app.services.access_sessions import can_manage_device, can_access_home
 import hashlib
 import secrets
 from typing import Literal
+from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -357,6 +358,7 @@ class UsbPackageRequest(UsbBoard):
     partition_sha256: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     resume: bool = False
     replace_flash: bool = False
+    diagnostic_id: UUID | None = None
 
 
 class UsbComplete(UsbBoard):
@@ -505,6 +507,16 @@ def usb_flash_factory_status(mac: str, actor: User = Depends(get_current_user), 
     }
 
 
+@router.get('/usb-flash/build-log/{diagnostic_id}', dependencies=[Depends(require_usb_transport)])
+def usb_flash_build_log(diagnostic_id: UUID, response: Response, after: int = Query(default=0, ge=0),
+                        actor: User = Depends(get_current_user)):
+    from app.services.usb_build_log import build_log_entries
+
+    require_usb_access(actor)
+    response.headers['Cache-Control'] = 'no-store'
+    return {'entries': build_log_entries(actor.id, diagnostic_id, after)}
+
+
 @router.post('/usb-flash/package', dependencies=[Depends(require_usb_transport)])
 def usb_flash_package(payload: UsbPackageRequest, response: Response,
                       actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -515,9 +527,12 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
     from app.services.device_inventory import create_inventory
     from app.services.provisioning_archive import stored_config
     from app.services.rbac import lock_security
+    from app.services.usb_build_log import begin_build_log
     from app.services.usb_firmware import USB_BOARDS, build_package, matches_board, open_package, require_builder, seal_package
 
     require_usb_access(actor, *(['inventory.create'] if payload.mode == 'blank' else []))
+    report = begin_build_log(actor.id, payload.diagnostic_id)
+    report(f'USB package request received for {payload.board_type} ({payload.mode}).')
     response.headers['Cache-Control'] = 'no-store'
     target = USB_BOARDS[payload.board_type]
     if payload.chip != target.chip or payload.flash_size != target.flash_size:
@@ -552,6 +567,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
                 if payload.replace_flash and not package.get('replace_flash'):
                     raise HTTPException(409, 'A factory package already exists. Reconnect to resume it.')
                 db.commit()
+                report('Using the saved factory package.')
                 return package
             if payload.resume:
                 raise HTTPException(409, 'No pending factory package exists for this board.')
@@ -586,6 +602,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
             if (not model or saved['model_key'] != model.key or saved['partition_sha256'] != payload.partition_sha256
                     or not matches_board(saved, payload.board_type)):
                 raise HTTPException(409, 'The saved update does not match this model and partition layout.')
+            report('Using the saved update package.')
             return saved
         if payload.resume:
             raise HTTPException(409, 'No pending update exists for this USB board.')
@@ -594,13 +611,14 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
         raise HTTPException(422, 'Assign a firmware program to this product before flashing.')
     serial, key, device_id = device.serial_number, model.key, device.id
     program_key, revision = program.key, program.revision
+    report(f'Using firmware program {program_key}, revision {revision}, with profile {program.profile}.')
     archived = stored_config(db, device_id)
     profile, variables, archive = program.profile, program.variables, program.archive
     db.commit()
     package = build_package(
         key, serial, archived['config_header'], factory=payload.mode == 'blank',
         partition_sha256=payload.partition_sha256, profile_key=profile,
-        variables=variables, source_archive=archive, board_type=payload.board_type,
+        variables=variables, source_archive=archive, board_type=payload.board_type, report=report,
     )
     lock_security(db)
     current_product = db.get(DeviceModel, key)
@@ -646,6 +664,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
         binding.pending_package = seal_package(mac, package)
         binding.pending_mode = payload.mode
         db.commit()
+    report('Firmware package staged and ready for USB verification.')
     return package
 
 

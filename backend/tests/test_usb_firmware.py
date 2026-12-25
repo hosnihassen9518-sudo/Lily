@@ -15,7 +15,7 @@ def test_factory_package_retries_keep_one_identity(client, db, admin, owner, mon
     seed_models(db)
     builds = []
 
-    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type):
+    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type, report):
         assert f'#define DEVICE_SERIAL "{serial}"' in header
         builds.append(serial)
         return {'serial_number': serial, 'model_key': model_key, 'segments': []}
@@ -45,6 +45,79 @@ def test_factory_package_retries_keep_one_identity(client, db, admin, owner, mon
     assert client.post(f'{USB}/complete', json=completion, headers=admin).status_code == 200
     db.refresh(binding)
     assert binding.pending_package is None
+
+
+def test_failed_build_exposes_incremental_diagnostics_to_the_requesting_admin(client, db, admin, owner, monkeypatch):
+    from uuid import uuid4
+
+    from fastapi import HTTPException
+
+    from app.models.user import User
+    from app.services import usb_firmware
+    from app.services.access_sessions import issue_session
+    from app.services.rbac import assign_roles
+
+    seed_models(db)
+    diagnostic_id = uuid4()
+    log_url = f'{USB}/build-log/{diagnostic_id}'
+
+    def fail_build(*args, report, **kwargs):
+        report('PlatformIO exited with code 1.')
+        raise HTTPException(503, 'The server could not build the firmware package.')
+
+    monkeypatch.setattr(usb_firmware, 'require_builder', lambda: None)
+    monkeypatch.setattr(usb_firmware, 'build_package', fail_build)
+    assert client.get(log_url, headers=admin).json() == {'entries': []}
+    failure = client.post(f'{USB}/package', headers=admin, json={
+        **BOARD, 'mode': 'blank', 'model_key': 'lily_v2', 'diagnostic_id': str(diagnostic_id),
+    })
+    assert failure.status_code == 503
+    entries = client.get(log_url, headers=admin).json()['entries']
+    assert entries[0]['message'] == 'USB package request received for esp32_s3 (blank).'
+    assert entries[-1]['message'] == 'PlatformIO exited with code 1.'
+    assert client.get(log_url, params={'after': entries[-2]['index']}, headers=admin).json() == {
+        'entries': entries[-1:],
+    }
+    assert client.get(log_url, headers=owner[1]).status_code == 403
+    assert client.get(log_url).status_code == 401
+    other = User(email='other-admin@test.org', password_hash='unused', is_admin=True, is_active=True)
+    db.add(other)
+    db.commit()
+    assign_roles(db, other.id, ['superuser'])
+    db.commit()
+    other_admin = {'Authorization': 'Bearer ' + issue_session(db, other)['access_token']}
+    assert client.get(log_url, headers=other_admin).json() == {'entries': []}
+
+
+def test_platformio_reports_source_location_without_raw_compiler_output(tmp_path, monkeypatch):
+    import subprocess
+
+    from app.services.usb_firmware import run_platformio
+
+    project = tmp_path / 'esp32_device'
+    (project / 'src').mkdir(parents=True)
+    (project / 'src' / 'main.cpp').touch()
+    (project / 'include').mkdir()
+    (project / 'include' / 'device_config.h').touch()
+
+    def fail(command, **kwargs):
+        kwargs['stdout'].write(
+            b'src/main.cpp:42:1: fatal error: missing.hpp: No such file or directory\n'
+            b'include/device_config.h:7:1: error: private-device-credential\n'
+        )
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(subprocess, 'run', fail)
+    entries = []
+    with pytest.raises(subprocess.CalledProcessError):
+        run_platformio(['pio', 'run'], timeout=600, report=entries.append, project=project)
+
+    assert entries == [
+        'PlatformIO exited with code 1.',
+        'A required build tool, module, or source file is missing.',
+        'The compiler reported an error.',
+        'Compiler error at esp32_device/src/main.cpp:42.',
+    ]
 
 
 def test_kids_models_have_distinct_catalog_images(client, db, admin):
@@ -99,7 +172,7 @@ def test_interrupted_update_reuses_staged_image_and_identity(client, db, admin, 
     payload = {**BOARD, 'mode': 'keep', 'serial_number': serial, 'partition_sha256': digest}
     calls = []
 
-    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type):
+    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type, report):
         assert not factory
         calls.append(serial)
         return {'serial_number': serial, 'model_key': model_key, 'partition_sha256': partition_sha256,
@@ -162,7 +235,7 @@ def test_xiao_uses_board_specific_package_and_cannot_resume_as_s3(client, db, ad
     seed_models(db)
     built = []
 
-    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type):
+    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type, report):
         built.append(board_type)
         return {'serial_number': serial, 'model_key': model_key, 'board_type': board_type, 'segments': []}
 

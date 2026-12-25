@@ -2,13 +2,15 @@
 
 import base64
 from dataclasses import dataclass
+from errno import EACCES, ENOSPC, EROFS
 import hashlib
 import json
+import re
 from pathlib import Path
 import secrets
 import shutil
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Lock
 
 from fastapi import HTTPException
@@ -88,8 +90,69 @@ def encode_segment(address, data):
             'sha256': hashlib.sha256(data).hexdigest()}
 
 
+def report_platformio_diagnostics(output, source_paths, report):
+    # Compiler output can include expanded macros or excerpts of device_config.h.
+    # Emit only fixed diagnostic categories and recognized source locations.
+    text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', output.decode('utf-8', errors='replace'))
+    checks = (
+        (r'no space left on device|errno 28|disk quota exceeded', 'Server storage is full or over quota.'),
+        (r'permission denied|read-only file system|access is denied', 'PlatformIO encountered a filesystem permission error.'),
+        (r'certificate verify failed|sslerror|tls handshake', 'A TLS check failed while fetching a build dependency.'),
+        (r'connection (?:refused|reset|timed out)|could not resolve|temporary failure in name resolution|network is unreachable|failed to establish a new connection|readtimeout', 'A network error interrupted a build dependency download.'),
+        (r'could not install|failed to download|unknownpackageerror|packageexception|httpclienterror|platformio downloader', 'PlatformIO could not download or install a build dependency.'),
+        (r'no such file or directory|command not found|modulenotfounderror|is not recognized as', 'A required build tool, module, or source file is missing.'),
+        (r'undefined reference|multiple definition|ld returned|linker script', 'The linker could not create the firmware image.'),
+        (r'overflowed by|program size.*greater|region .* does not fit|partition.*overlap', 'The image exceeds its allocated space or the partition table overlaps.'),
+        (r'\b(?:fatal )?error:', 'The compiler reported an error.'),
+    )
+    for pattern, message in checks:
+        if re.search(pattern, text, flags=re.IGNORECASE):
+            report(message)
+
+    seen = set()
+    for match in re.finditer(r'^([^:\r\n]+):(\d{1,7})(?::\d{1,7})?: (?:fatal )?error:', text, re.MULTILINE):
+        path, line = match.groups()
+        location = source_paths.get(path)
+        if location and (location, line) not in seen:
+            report(f'Compiler error at {location}:{line}.')
+            seen.add((location, line))
+            if len(seen) == 8:
+                break
+
+
+def run_platformio(command, *, timeout, report, project):
+    with TemporaryFile() as output:
+        try:
+            subprocess.run(command, check=True, timeout=timeout, stdout=output, stderr=subprocess.STDOUT)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            if isinstance(exc, subprocess.TimeoutExpired):
+                report(f'PlatformIO timed out after {timeout} seconds.')
+            else:
+                report(f'PlatformIO exited with code {exc.returncode}.')
+            # Keep diagnostics bounded and do not forward raw compiler output.
+            output.seek(max(0, output.tell() - 128 * 1024))
+            paths = {}
+            for root in (project, project.parent / 'firmware_shared'):
+                for folder in ('src', 'include', 'lib'):
+                    for path in (root / folder).rglob('*'):
+                        if path.is_file() and not path.name.startswith('device_config'):
+                            relative = path.relative_to(project.parent).as_posix()
+                            paths[str(path)] = relative
+                            paths[relative if root != project else path.relative_to(project).as_posix()] = relative
+                            if root != project:
+                                paths[f'../{relative}'] = relative
+            report_platformio_diagnostics(output.read(128 * 1024), paths, report)
+            raise
+        except FileNotFoundError:
+            report('The server could not start the configured PlatformIO executable.')
+            raise
+
+
 def build_package(model_key, serial, header, *, factory, profile_key, variables,
-                  source_archive=None, partition_sha256=None, board_type=DEFAULT_BOARD):
+                  source_archive=None, partition_sha256=None, board_type=DEFAULT_BOARD, report=None):
+    if report is None:
+        report = lambda message: None
+    report('Checking the server firmware build environment.')
     source = require_builder()
     profile = PROFILES[profile_key]
     board = USB_BOARDS[board_type]
@@ -103,6 +166,7 @@ def build_package(model_key, serial, header, *, factory, profile_key, variables,
     if not _build_lock.acquire(blocking=False):
         raise HTTPException(503, 'A Lily firmware build is running. Try again when it finishes.')
     try:
+        report(f'Preparing {project_name} with PlatformIO environment {environment}.')
         with TemporaryDirectory(prefix='lily-firmware-') as temporary:
             root = Path(temporary)
             project = root / project_name
@@ -115,42 +179,55 @@ def build_package(model_key, serial, header, *, factory, profile_key, variables,
                 for folder in ('src', 'include', 'lib'):
                     if (project / folder).exists():
                         shutil.rmtree(project / folder)
+                report("Staging the uploaded firmware source bundle.")
                 write_source(source_archive, project)
             (project / 'include').mkdir(exist_ok=True)
             defines = build_variables(profile_key, variables, board_type)
             (project / 'include' / 'device_config.h').write_text(apply_variables(header, defines), encoding='utf-8')
             command = [settings.firmware_pio, 'run', '-d', str(project), '-e', environment]
-            # Compiler diagnostics may contain lines from the secret header.
-            subprocess.run(command, check=True, timeout=600, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            report('PlatformIO is resolving dependencies and compiling firmware.')
+            run_platformio(command, timeout=600, report=report, project=project)
+            report('Compilation finished. Checking the partition table and application image.')
             build = project / '.pio' / 'build' / environment
             partitions = (build / 'partitions.bin').read_bytes()
             if len(partitions) != 0xc00:
+                report('The compiler produced a partition table of an unexpected size.')
                 raise ValueError('Unexpected partition image size')
             partition_digest = hashlib.sha256(partitions.ljust(0x1000, b'\xff')).hexdigest()
             if not factory and partition_sha256 != partition_digest:
                 raise HTTPException(409, 'The board partition layout does not match this firmware. No firmware was written.')
             app = (build / 'firmware.bin').read_bytes()
-            if len(app) > app_size or not has_chip_header(app, board.chip_id) or serial.encode('ascii') + b'\0' not in app:
-                raise ValueError('Firmware identity or size failed validation')
+            if len(app) > app_size:
+                report(f'The application image is {len(app)} bytes. Its partition holds {app_size} bytes.')
+                raise ValueError('Firmware image exceeds its partition')
+            if not has_chip_header(app, board.chip_id) or serial.encode('ascii') + b'\0' not in app:
+                report('The application image is missing the expected chip header or factory identity.')
+                raise ValueError('Firmware identity validation failed')
             segments = [encode_segment(0x10000, app)]
             if factory:
                 bootloader = (build / 'bootloader.bin').read_bytes()
                 if not has_chip_header(bootloader, board.chip_id) or bootloader[2] != 2 or len(bootloader) > 0x8000:
+                    report('The bootloader image failed the chip, flash mode, or size check.')
                     raise ValueError('Expected a DIO bootloader for the selected board')
                 # Erased OTA metadata selects app0. Keep NVS and other regions erased.
                 segments = [encode_segment(0, bootloader), encode_segment(0x8000, partitions), *segments]
                 if profile.factory_filesystem:
                     (project / 'data').mkdir()
                     (project / 'data' / '.keep').touch()
-                    subprocess.run([*command, '-t', 'buildfs'], check=True, timeout=120,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    report('PlatformIO is building the factory LittleFS image.')
+                    run_platformio([*command, '-t', 'buildfs'], timeout=120, report=report, project=project)
                     filesystem = (build / 'littlefs.bin').read_bytes()
                     if len(filesystem) != fs_size:
+                        report(f'The LittleFS image is {len(filesystem)} bytes. Expected {fs_size} bytes.')
                         raise ValueError('Unexpected factory LittleFS size')
                     segments.append(encode_segment(fs_address, filesystem))
+            report(f'Build verified with {len(segments)} flash regions.')
             return {'serial_number': serial, 'model_key': model_key, 'chip': board.chip, 'board_type': board_type,
                     'firmware_profile': profile_key, 'flash_size': board.flash_size, 'partition_sha256': partition_digest, 'segments': segments}
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, OSError) and exc.errno in {EACCES, ENOSPC, EROFS}:
+            report('Server storage is full or the build directory is not writable.')
+        report('Firmware package preparation stopped before any USB writes.')
         raise HTTPException(503, 'The server could not build the firmware package. Check the source bundle, the selected build profile and the PlatformIO installation.') from None
     finally:
         _build_lock.release()

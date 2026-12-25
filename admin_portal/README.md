@@ -109,6 +109,11 @@ demo or other firmware, select its Lily model, confirm the erase, and choose
 package before erasing the board. Known Lily boards use the existing update
 or recovery flow. Updates require a matching partition layout.
 
+The **Flash log** at the bottom of the USB dialog shows board detection,
+server build stages, and USB write and verification progress. If a step
+fails, use **Copy log** before closing the dialog. Server build diagnostics
+can include the failing stage, PlatformIO exit code, and source locations.
+
 ### USB flashing on a LAN over HTTP
 
 **Settings → General → USB flashing** allows HTTP by default. Turn it off
