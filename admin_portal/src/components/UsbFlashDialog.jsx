@@ -4,6 +4,9 @@ import { closeBoard, connectBoard, factoryImageMatches, validatePackage, verifyB
 import Modal from "./Modal";
 
 export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly = false, product, onClose, onComplete }) {
+  const remoteHttp = window.location.protocol === "http:"
+    && !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  const checkCatalogBeforeConnect = factoryOnly || remoteHttp;
   const session = useRef(null);
   const mounted = useRef(true);
   const running = useRef(false);
@@ -12,7 +15,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   const [recovery, setRecovery] = useState(null);
   const [models, setModels] = useState([]);
   const [modelKey, setModelKey] = useState(product?.key ?? "");
-  const [loadingModels, setLoadingModels] = useState(factoryOnly);
+  const [loadingModels, setLoadingModels] = useState(checkCatalogBeforeConnect);
   const [modelLoadError, setModelLoadError] = useState("");
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [mode, setMode] = useState("keep");
@@ -34,14 +37,14 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   }, []);
 
   useEffect(() => {
-    if (!factoryOnly) return;
+    if (!checkCatalogBeforeConnect) return;
     let current = true;
     api.usbFlashModels()
       .then(available => { if (current) setModels(available); })
-      .catch(err => { if (current) setModelLoadError(err.message || "Could not load Lily models."); })
+      .catch(err => { if (current) setModelLoadError(err.message || "Could not check USB flashing availability."); })
       .finally(() => { if (current) setLoadingModels(false); });
     return () => { current = false; };
-  }, [factoryOnly, catalogAttempt]);
+  }, [checkCatalogBeforeConnect, catalogAttempt]);
 
   const canPush = board && allowFactory && !!modelKey && board.kind !== "existing"
     && (!device?.model_key || device.model_key === modelKey);
@@ -79,6 +82,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   }
 
   function connect() {
+    if (loadingModels || modelLoadError) return;
     if (factoryOnly && !models.some(model => model.key === modelKey)) return;
     return perform(async () => {
       const next = await connectBoard(setProgress);
@@ -102,7 +106,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
             ? `This board belongs to ${known.name}. Open that product to flash it.`
             : "This board has no product assigned in inventory.");
         }
-        const available = allowFactory && !factoryOnly && !product ? await api.usbFlashModels() : null;
+        const available = allowFactory && !checkCatalogBeforeConnect && !product ? await api.usbFlashModels() : null;
         setDevice(known);
         setRecovery(pending);
         if (available) setModels(available);
@@ -223,18 +227,19 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
               </select>
             </label>
             {!loadingModels && !modelLoadError && !models.length && <p>No Lily models are available for USB setup.</p>}
-            {modelLoadError && (
-              <div className="alert error" role="alert">
-                <p>{modelLoadError}</p>
-                <button type="button" className="secondary-button" onClick={() => {
-                  setModelLoadError("");
-                  setLoadingModels(true);
-                  setCatalogAttempt(attempt => attempt + 1);
-                }}>Retry loading models</button>
-              </div>
-            )}
           </>
         )}
+        {modelLoadError && (
+          <div className="alert error" role="alert">
+            <p>{modelLoadError}</p>
+            <button type="button" className="secondary-button" onClick={() => {
+              setModelLoadError("");
+              setLoadingModels(true);
+              setCatalogAttempt(attempt => attempt + 1);
+            }}>{factoryOnly ? "Retry loading models" : "Check again"}</button>
+          </div>
+        )}
+        {!factoryOnly && loadingModels && <p role="status">Checking USB flashing availability…</p>}
         {!board && !resetTarget && !completion && <p>Connect Lily to this computer with a USB data cable, then select its port.</p>}
         {board && (factoryOnly ? (
           <dl className="usb-device-details" aria-label="Detected device">
@@ -290,7 +295,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         {!finished && completion && <p>Flash and reboot verified. Save the result to finish the inventory update.</p>}
         <div className="modal-actions">
           <button type="button" className="secondary-button" onClick={dismiss} disabled={busy}>{finished ? "Done" : "Close"}</button>
-          {!board && !completion && (!resetTarget || resetReady) && <button type="button" className="primary-button" onClick={connect} disabled={busy || (factoryOnly && !modelKey)}>{factoryOnly ? "Connect COM port" : "Connect USB"}</button>}
+          {!board && !completion && (!resetTarget || resetReady) && <button type="button" className="primary-button" onClick={connect} disabled={busy || loadingModels || Boolean(modelLoadError) || (factoryOnly && !modelKey)}>{factoryOnly ? "Connect COM port" : "Connect USB"}</button>}
           {!board && !completion && resetTarget && !resetReady && <button type="button" className="primary-button" onClick={() => perform(() => checkReset(resetTarget))} disabled={busy}>Check reset</button>}
           {board?.kind === "existing" && !recovery && mode === "reset" && !resetReady && <button type="button" className="primary-button" onClick={requestReset} disabled={busy || !resetConfirmed}>Reset device</button>}
           {board && <button type="button" className="secondary-button" disabled={busy} onClick={disconnectDetectedBoard}>Disconnect</button>}

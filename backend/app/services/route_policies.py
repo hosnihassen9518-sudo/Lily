@@ -21,6 +21,8 @@ POLICIES = {
         "homes": "homes.read",
         "inventory_credentials": "inventory.export_secrets",
         "inventory_config": "inventory.export_secrets",
+        "usb_flash_policy": "settings.read",
+        "update_usb_flash_policy": "settings.change",
         "usb_flash_models": "inventory.change",
         "usb_flash_device": "inventory.change",
         "usb_flash_recovery": "inventory.change",

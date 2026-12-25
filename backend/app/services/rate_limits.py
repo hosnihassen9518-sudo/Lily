@@ -88,17 +88,16 @@ def client_ip(request):
     return host
 
 
+def is_https(request):
+    if request.url.scheme == "https":
+        return True
+    trusted = {value.strip() for value in settings.trusted_proxy_ips.split(",") if value.strip()}
+    return bool(request.client and request.client.host in trusted
+                and request.headers.get("x-forwarded-proto") == "https")
+
+
 def require_https(request):
-    if settings.environment != "production" or not settings.require_https:
-        return
-    secure = request.url.scheme == "https"
-    host = request.client.host if request.client else ""
-    if (
-        host in settings.trusted_proxy_ips.split(",")
-        and request.headers.get("x-forwarded-proto") == "https"
-    ):
-        secure = True
-    if not secure:
+    if settings.environment == "production" and settings.require_https and not is_https(request):
         raise HTTPException(400, "HTTPS is required")
 
 

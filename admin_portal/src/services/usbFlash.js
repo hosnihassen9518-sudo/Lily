@@ -128,7 +128,13 @@ export async function probeBoard(loader, progress) {
 }
 
 export async function connectBoard(progress) {
-  if (!globalThis.isSecureContext) throw new Error("Open the portal over HTTPS or localhost to access USB.");
+  if (!globalThis.isSecureContext) {
+    throw new Error(
+      `To use USB over HTTP, trust ${window.location.origin} on this PC in Chrome or Edge. ` +
+      "In chrome://flags/#unsafely-treat-insecure-origin-as-secure or " +
+      "edge://flags/#unsafely-treat-insecure-origin-as-secure, enter this exact address, enable the option, and relaunch the browser.",
+    );
+  }
   if (!navigator.serial) throw new Error("Open the portal in desktop Chrome or Edge to access USB.");
   const port = await navigator.serial.requestPort();
   progress("Connecting to ESP32 bootloader…");
@@ -175,7 +181,7 @@ export async function validatePackage(pkg, board, mode, modelKey, expectedProfil
     throw new Error("Firmware package does not match the existing identity and partition layout.");
   }
   const firmwareProfile = pkg.firmware_profile ?? modelKey;
-  if (firmwareProfile !== expectedProfile || !["lily_led_strip", "lily_v2"].includes(firmwareProfile)) {
+  if (firmwareProfile !== expectedProfile || !["lily_led_strip", "lily_gpio_light", "lily_v2"].includes(firmwareProfile)) {
     throw new Error("Firmware package has an unexpected build profile.");
   }
   const segments = pkg.segments?.slice().sort((a, b) => a.address - b.address) ?? [];

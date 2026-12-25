@@ -283,7 +283,8 @@ export default function DevicesPage({ inventoryOnly = false }) {
       <div className="panel no-pad">
         {filtered.length ? (
           <div className="table-wrap">
-            <table>
+            <table className="fixed-table devices-table">
+              <colgroup><col /><col /><col /><col /><col /><col /><col /><col className="device-actions-column" /></colgroup>
               <thead>
                 <tr>
                   <th>Device</th>
@@ -293,7 +294,7 @@ export default function DevicesPage({ inventoryOnly = false }) {
                   <th>Wi-Fi</th>
                   <th>Storage</th>
                   <th>Last seen</th>
-                  <th />
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -320,7 +321,7 @@ export default function DevicesPage({ inventoryOnly = false }) {
                         : "Never"}
                     </td>
                     <td>
-                      <div className="row-actions">
+                      <div className="row-actions device-row-actions">
                         <PermissionGate
                           permission="inventory.export_secrets"
                           action
@@ -359,9 +360,9 @@ export default function DevicesPage({ inventoryOnly = false }) {
                             <RefreshCw size={18} />
                           </button>
                         </PermissionGate>
-                        {can("devices.change") && can("models.read") && <button className="secondary-button" onClick={async () => {
+                        <div>{can("devices.change") && can("models.read") && <button className="secondary-button" onClick={async () => {
                           try {setModels(await api.deviceModels()); setModelChoice(""); setModelEdit(d);} catch(err) {setError(err.message);}
-                        }}>Change model</button>}
+                        }}>Change model</button>}</div>
                         <PermissionGate permission="devices.change" action>
                           <button
                             className="icon-button"

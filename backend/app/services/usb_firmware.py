@@ -57,6 +57,8 @@ def build_package(model_key, serial, header, *, factory, profile_key, variables,
             (project / 'include').mkdir(exist_ok=True)
             defines = {name: spec[1] for name, spec in profile.variables.items()}
             defines.update(variables)
+            if profile_key == 'lily_gpio_light':
+                defines['LILY_LED_STRIP'] = None
             if profile.factory_filesystem:
                 defines['LILY_V2_CONFIG'] = 1
             (project / 'include' / 'device_config.h').write_text(apply_variables(header, defines), encoding='utf-8')

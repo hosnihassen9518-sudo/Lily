@@ -7,6 +7,9 @@
 #include <time.h>
 
 #include "lily_factory_config.h"
+#ifndef LILY_ENABLE_SCHEDULES
+#define LILY_ENABLE_SCHEDULES 1
+#endif
 #ifdef LILY_LED_STRIP
 #include <Adafruit_NeoPixel.h>
 #ifndef LED_COUNT
@@ -41,7 +44,9 @@ bool lightEnabled = false;
 int lightBrightness = 100;
 int lightR = 255, lightG = 255, lightB = 255;
 unsigned long lastHeartbeat = 0;
+#if LILY_ENABLE_SCHEDULES
 unsigned long lastScheduleCheck = 0;
+#endif
 unsigned long lastReconnectAttempt = 0;
 
 String topic(const char* suffix) {
@@ -198,7 +203,12 @@ void handleCommand(const JsonDocument& doc) {
 }
 
 void mqttCallback(char* rawTopic, byte* payload, unsigned int length) {
-  if (String(rawTopic) != topic("command") && String(rawTopic) != topic("schedule")) return;
+  const String incomingTopic(rawTopic);
+#if LILY_ENABLE_SCHEDULES
+  if (incomingTopic != topic("command") && incomingTopic != topic("schedule")) return;
+#else
+  if (incomingTopic != topic("command")) return;
+#endif
 
   String incoming;
   incoming.reserve(length);
@@ -206,7 +216,8 @@ void mqttCallback(char* rawTopic, byte* payload, unsigned int length) {
 
   JsonDocument doc;
   if (!deserializeJson(doc, incoming) && acceptDeviceMessage(deviceRuntimeReady(),deviceManagementSupported(),deviceGeneration(),doc["generation"].is<int>() ? doc["generation"].as<int>() : -1)) {
-    if (String(rawTopic) == topic("schedule")) {
+#if LILY_ENABLE_SCHEDULES
+    if (incomingTopic == topic("schedule")) {
       if (!doc["schedules"].is<JsonArray>()) return;
       File file = LittleFS.open("/schedules.tmp", "w");
       if (!file) return;
@@ -218,6 +229,7 @@ void mqttCallback(char* rawTopic, byte* payload, unsigned int length) {
       Serial.println("Schedules received");
       return;
     }
+#endif
     Serial.println("MQTT command received");
     handleCommand(doc);
   }
@@ -249,7 +261,9 @@ bool connectMqtt() {
   }
 
   mqtt.subscribe(topic("command").c_str(), 1);
+#if LILY_ENABLE_SCHEDULES
   mqtt.subscribe(topic("schedule").c_str(), 1);
+#endif
   mqtt.publish(statusTopic.c_str(), online.c_str(), true);
   publishState();
   publishHeartbeat();
@@ -257,6 +271,7 @@ bool connectMqtt() {
   return true;
 }
 
+#if LILY_ENABLE_SCHEDULES
 String executedMinuteKey = "";
 String executedScheduleIds = "";
 
@@ -347,6 +362,8 @@ void initializeScheduleClock() {
   configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
 }
 
+#endif
+
 bool provisionOverBle(const BleWifiRequest& request, String& detail) {
   const String previousSsid = homeSsid;
   const String previousPassword = homePassword;
@@ -367,7 +384,9 @@ bool provisionOverBle(const BleWifiRequest& request, String& detail) {
     pairingToken = "";
     if (activated) {
       if (saveConfig(request.ssid, request.password)) {
+#if LILY_ENABLE_SCHEDULES
         initializeScheduleClock();
+#endif
         homeSsid = request.ssid;
         homePassword = request.password;
         Serial.printf("Lily Wi-Fi connected: %s\n", WiFi.localIP().toString().c_str());
@@ -431,7 +450,9 @@ void setup() {
 
   WiFi.mode(WIFI_OFF);
   connectStoredWifi();
+#if LILY_ENABLE_SCHEDULES
   initializeScheduleClock();
+#endif
   if(WiFi.status()!=WL_CONNECTED){WiFi.disconnect(false,false);WiFi.mode(WIFI_OFF);}
   beginBleProvisioning(!homeSsid.isEmpty(), provisionOverBle);
   if (storageReady) Serial.printf("Lily identity: serial=%s\n", DEVICE_SERIAL);
@@ -450,9 +471,12 @@ void loop() {
     }
 
     if(deviceRuntimeReady())mqtt.loop();
+#if LILY_ENABLE_SCHEDULES
     if (millis() - lastScheduleCheck >= 1000) {
-      lastScheduleCheck = millis(); executeSchedulesIfDue();
+      lastScheduleCheck = millis();
+      executeSchedulesIfDue();
     }
+#endif
 
     if (millis() - lastHeartbeat > LILY_HEARTBEAT_MS) {
       lastHeartbeat = millis();

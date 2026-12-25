@@ -95,3 +95,31 @@ def test_upload_requires_publisher_and_valid_source(client, db, admin, owner, tm
     assert header.count('#define LED_PIN') == 1
     assert '#define LED_PIN 24' in header
     assert '#define DEVICE_SERIAL "LILY-EXAMPLE"' in header
+
+
+def test_bundled_gpio_variants_are_seeded_and_downloadable(client, db, admin, monkeypatch):
+    from pathlib import Path
+
+    from app.services.usb_firmware import settings
+
+    monkeypatch.setattr(settings, 'firmware_source_dir', str(Path(__file__).resolve().parents[2]))
+    seed_models(db)
+    seed_models(db)
+    programs = {program['key']: program for program in client.get(PROGRAMS, headers=admin).json()['programs']}
+    for key, schedules in (('lily_normal_light', 0), ('lily_scheduled_light', 1)):
+        assert programs[key]['profile'] == 'lily_gpio_light'
+        assert programs[key]['variables'] == {'LILY_ENABLE_SCHEDULES': schedules}
+        response = client.get(f'{PROGRAMS}/{key}/source', headers=admin)
+        assert response.status_code == 200, response.text
+        with ZipFile(BytesIO(response.content)) as bundle:
+            assert 'src/main.cpp' in bundle.namelist()
+            assert 'firmware_shared/library.json' in bundle.namelist()
+            assert 'include/device_config_old.h' not in bundle.namelist()
+            assert f'#define LILY_ENABLE_SCHEDULES {schedules}' in bundle.read('include/device_config.example.h').decode()
+            assert json.loads(bundle.read('lily-program.json'))['environment'] == 'gpio_light'
+
+    product = db.get(DeviceModel, 'lily_led_strip')
+    response = client.patch(f'{MODELS}/{product.key}', headers=admin, json={'firmware_program_key': 'lily_normal_light'})
+    assert response.status_code == 200, response.text
+    models = client.get(f'{USB}/models', headers=admin).json()
+    assert any(model['key'] == product.key and model['firmware_profile'] == 'lily_gpio_light' for model in models)

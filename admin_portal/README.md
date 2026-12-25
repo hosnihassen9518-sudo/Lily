@@ -76,12 +76,32 @@ See [../docs/access-control.md](../docs/access-control.md) for RBAC, sessions, A
 ## Firmware library and USB flashing
 
 Open **Firmware Library** to manage the programs shared by products. The
-initial library includes RGB Light and Light + Music, using Lily's existing
-ESP32-S3 16 MiB build profiles and partition layouts. Assign a program in
+initial library includes **Normal Light**, **Light + Schedule**, **RGB Light**,
+and **Light + Music**. The first two use the regular GPIO output from
+`esp32_test_light`, with scheduling off or on respectively. Each bundled
+program's source can be downloaded from its library entry. Assign a program in
 **Products** when creating a product or editing a compatible existing product.
 For example, Bear and Rabbit can both select Light + Music while a gaming light
 selects RGB Light. Use a product's **Flash over USB** action for a blank or
-existing board. USB access requires a browser with Web Serial support.
+existing board. USB access requires desktop Chrome or Edge.
+
+### USB flashing on a LAN over HTTP
+
+**Settings → General → USB flashing** allows HTTP by default. Turn it off
+to require HTTPS for all USB flash requests. For HTTPS terminated by a reverse
+proxy, configure the proxy as a trusted peer in the backend's
+`TRUSTED_PROXY_IPS` setting and pass its HTTPS scheme in
+`X-Forwarded-Proto`.
+
+On each flashing PC, open
+`chrome://flags/#unsafely-treat-insecure-origin-as-secure` in Chrome or
+`edge://flags/#unsafely-treat-insecure-origin-as-secure` in Edge. Enter the exact
+Lily origin, including the port, for example `http://192.168.1.100:6080`. Set the
+flag to **Enabled**, relaunch the browser, and open Lily at that address.
+Managed deployments can use the browser's
+`OverrideSecurityRestrictionsOnInsecureOrigin` policy for the same exact origin.
+Use this only on a trusted LAN since HTTP sends the session and firmware
+package without transport encryption.
 
 The `firmware.publish` permission allows trusted firmware developers to edit
 programs and publish source that runs on devices with factory credentials. The

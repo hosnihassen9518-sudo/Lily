@@ -3,9 +3,10 @@
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path, PurePosixPath
+import json
 import re
 import stat
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from fastapi import HTTPException
 
@@ -38,6 +39,11 @@ PROFILES = {
         'RGB Light', 'RGB lighting and schedules', 'esp32_test_light', 'led_strip', 0x330000,
         {'LED_PIN': gpio('LED GPIO', 18), 'LED_COUNT': LED_COUNT, 'LILY_HEARTBEAT_MS': HEARTBEAT},
     ),
+    'lily_gpio_light': BuildProfile(
+        'GPIO Light', 'On/off control for a regular LED', 'esp32_test_light', 'gpio_light', 0x330000,
+        {'LED_PIN': gpio('LED GPIO', 18), 'LILY_HEARTBEAT_MS': HEARTBEAT,
+         'LILY_ENABLE_SCHEDULES': ('Scheduling (0 = off, 1 = on)', 0, 0, 1)},
+    ),
     'lily_v2': BuildProfile(
         'Light + Music', 'RGB lighting, music, schedules and touch buttons', 'esp32_device', 'lily_v2', 0x300000,
         {'RGB_PIN': gpio('RGB GPIO', 18), 'LED_COUNT': LED_COUNT, 'LILY_HEARTBEAT_MS': HEARTBEAT,
@@ -50,7 +56,8 @@ PROFILES = {
 
 
 def seed_programs(db):
-    for key, profile in PROFILES.items():
+    for key in ('lily_led_strip', 'lily_v2'):
+        profile = PROFILES[key]
         if db.get(FirmwareProgram, key) is None:
             db.add(FirmwareProgram(key=key, name=profile.name, description=profile.description, profile=key))
             db.flush()
@@ -58,6 +65,13 @@ def seed_programs(db):
             model = db.get(DeviceModel, key)
             if model and model.firmware_program_key is None:
                 model.firmware_program_key = key
+    for key, name, description, schedules in (
+        ('lily_normal_light', 'Normal Light', 'On/off control for a regular LED', 0),
+        ('lily_scheduled_light', 'Light + Schedule', 'On/off control with scheduled actions', 1),
+    ):
+        if db.get(FirmwareProgram, key) is None:
+            db.add(FirmwareProgram(key=key, name=name, description=description, profile='lily_gpio_light',
+                                   variables={'LILY_ENABLE_SCHEDULES': schedules}))
 
 
 def program_for(db, model):
@@ -150,6 +164,47 @@ def validate_archive(data):
         raise HTTPException(422, 'Upload a readable firmware ZIP archive.') from None
 
 
+def bundled_source(program, root):
+    """Export the bundled project and shared library without local build files or device secrets."""
+    profile = PROFILES[program.profile]
+    project = root / profile.project
+    buffer = BytesIO()
+    with ZipFile(buffer, 'w', compression=ZIP_DEFLATED) as archive:
+        ini = (project / 'platformio.ini').read_text(encoding='utf-8')
+        ini = ini.replace('symlink://../firmware_shared', 'symlink://firmware_shared')
+        default_env = f'default_envs = {profile.environment}'
+        ini, matches = re.subn(r'^default_envs[ \t]*=.*$', default_env, ini, flags=re.MULTILINE)
+        if not matches:
+            ini = f'[platformio]\n{default_env}\n\n' + ini
+        archive.writestr('platformio.ini', ini)
+        for folder in ('src', 'include'):
+            for path in sorted((project / folder).rglob('*')):
+                if not path.is_file() or not compiled_source(path.relative_to(project).as_posix()):
+                    continue
+                name = path.relative_to(project).as_posix()
+                if path.name.startswith('device_config'):
+                    if path.name != 'device_config.example.h':
+                        continue
+                    defaults = {key: spec[1] for key, spec in profile.variables.items()}
+                    defaults.update(program.variables)
+                    archive.writestr(name, apply_variables(path.read_text(encoding='utf-8'), defaults))
+                elif not path.name.endswith('.local.h'):
+                    archive.write(path, name)
+        for file in sorted(project.glob('*.csv')):
+            archive.write(file, file.name)
+        shared = root / 'firmware_shared'
+        for folder in ('src', 'include'):
+            for path in sorted((shared / folder).rglob('*')):
+                if path.is_file():
+                    archive.write(path, path.relative_to(root).as_posix())
+        archive.write(shared / 'library.json', 'firmware_shared/library.json')
+        archive.writestr('lily-program.json', json.dumps({
+            'program': program.key, 'profile': program.profile, 'environment': profile.environment,
+            'variables': program.variables,
+        }, indent=2))
+    return buffer.getvalue()
+
+
 def write_source(data, project: Path):
     with ZipFile(BytesIO(data)) as archive:
         for entry in source_members(archive):
@@ -162,5 +217,6 @@ def write_source(data, project: Path):
 def apply_variables(header, variables):
     for name, value in variables.items():
         header = re.sub(rf'^#define {name}(?:[ \t].*)?$', '', header, flags=re.MULTILINE)
-        header += f'\n#define {name} {value}'
+        if value is not None:
+            header += f'\n#define {name} {value}'
     return header + '\n'

@@ -118,3 +118,35 @@ def test_interrupted_update_reuses_staged_image_and_identity(client, db, admin, 
     assert client.post(f'{USB}/complete', json={**confirmation, 'completion_token': '0' * 64}, headers=admin).status_code == 409
     assert client.post(f'{USB}/complete', json=confirmation, headers=admin).status_code == 200
     assert client.get(f"{USB}/recovery/{BOARD['mac']}", headers=admin).json() is None
+
+
+def test_http_flashing_can_be_disabled_and_checks_proxy_trust(client, db, admin, owner, monkeypatch):
+    from app.services.rate_limits import settings
+
+    policy = '/api/v1/admin/usb-flash-policy'
+    assert client.get(policy, headers=admin).json() == {'allow_http': True}
+    assert client.get(f'{USB}/models', headers=admin).status_code == 200
+    assert client.patch(policy, json={'allow_http': False}, headers=owner[1]).status_code == 403
+    assert client.patch(policy, json={'allow_http': False}, headers=admin).json() == {'allow_http': False}
+
+    requests = [
+        ('GET', 'models', None),
+        ('GET', 'devices/LILY-CHECK?mac=1234567890ab', None),
+        ('GET', 'recovery/1234567890ab', None),
+        ('POST', 'package', {**BOARD, 'mode': 'blank', 'model_key': 'lily_v2'}),
+        ('POST', 'reset', {'mac': BOARD['mac'], 'serial_number': 'LILY-CHECK'}),
+        ('POST', 'complete', {'mac': BOARD['mac'], 'serial_number': 'LILY-CHECK',
+                              'mode': 'blank', 'completion_token': 'a' * 64}),
+    ]
+    for method, route, payload in requests:
+        blocked = client.request(method, f'{USB}/{route}', headers=admin, json=payload)
+        assert blocked.status_code == 403
+        assert 'over HTTP is disabled' in blocked.json()['detail']
+
+    assert client.get(f'https://testserver{USB}/models', headers=admin).status_code == 200
+    forwarded = {**admin, 'X-Forwarded-Proto': 'https'}
+    assert client.get(f'{USB}/models', headers=forwarded).status_code == 403
+    monkeypatch.setattr(settings, 'trusted_proxy_ips', ' testclient ')
+    assert client.get(f'{USB}/models', headers=forwarded).status_code == 200
+    assert client.patch(policy, json={'allow_http': True}, headers=admin).json() == {'allow_http': True}
+    assert client.get(f'{USB}/models', headers=admin).status_code == 200

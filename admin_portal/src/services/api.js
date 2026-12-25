@@ -84,6 +84,10 @@ export const api = {
   downloadDeviceConfig: (id) => request(`/admin/device-inventory/${id}/config`),
   resyncDevice: (id) =>
     request(`/admin/device-inventory/${id}/resync`, { method: "POST" }),
+  usbFlashPolicy: () => request("/admin/usb-flash-policy"),
+  setUsbFlashPolicy: (allow_http) => request("/admin/usb-flash-policy", {
+    method: "PATCH", body: JSON.stringify({ allow_http }),
+  }),
   usbFlashModels: () => request("/admin/usb-flash/models"),
   usbFlashDevice: (serial, mac) => request(`/admin/usb-flash/devices/${encodeURIComponent(serial)}?mac=${encodeURIComponent(mac)}`),
   usbFlashRecovery: (mac) => request(`/admin/usb-flash/recovery/${encodeURIComponent(mac)}`),

@@ -366,7 +366,8 @@ export default function DeviceTypesPage() {
       )}
       {canReadProducts && <div className="panel" style={{ marginBottom: 20 }}>
         <div className="table-wrap">
-          <table>
+          <table className="fixed-table products-table">
+            <colgroup><col /><col /><col /><col /><col className="product-actions-column" /></colgroup>
             <thead>
               <tr>
                 <th>Model</th>
@@ -393,42 +394,44 @@ export default function DeviceTypesPage() {
                   </td>
                   <td>{m.capabilities?.join(", ") || "No controls"}</td>
                   <td>
-                    {canFlash && m.firmware_program_key && (
-                      <button className="secondary-button" onClick={() => setFlash({ product: {
-                        ...m, firmware_profile: programs.find((program) => program.key === m.firmware_program_key)?.profile,
-                      } })}
-                        aria-label={`Flash ${m.name} over USB`}>
-                        Flash over USB
-                      </button>
-                    )}
-                    <PermissionGate permission="models.change" action>
-                      <button
-                        disabled={busy}
-                        className="secondary-button"
-                        aria-label={`Edit ${m.name}`}
-                        onClick={() => {
-                          setModel({
-                            ...m,
-                            capabilities: [...(m.capabilities || [])],
-                          });
-                          setEditing(true);
-                          setShowModel(true);
-                          setError("");
-                        }}
-                      >
-                        Edit
-                      </button>
-                    </PermissionGate>
-                    <PermissionGate permission="models.delete" action>
-                      <button
-                        disabled={busy}
-                        className="secondary-button danger-text"
-                        aria-label={`Delete ${m.name}`}
-                        onClick={() => setDeleting(m)}
-                      >
-                        Delete
-                      </button>
-                    </PermissionGate>
+                    <div className="product-row-actions">
+                      <div>{canFlash && m.firmware_program_key && (
+                        <button className="secondary-button" onClick={() => setFlash({ product: {
+                          ...m, firmware_profile: programs.find((program) => program.key === m.firmware_program_key)?.profile,
+                        } })}
+                          aria-label={`Flash ${m.name} over USB`}>
+                          Flash over USB
+                        </button>
+                      )}</div>
+                      <PermissionGate permission="models.change" action>
+                        <button
+                          disabled={busy}
+                          className="secondary-button"
+                          aria-label={`Edit ${m.name}`}
+                          onClick={() => {
+                            setModel({
+                              ...m,
+                              capabilities: [...(m.capabilities || [])],
+                            });
+                            setEditing(true);
+                            setShowModel(true);
+                            setError("");
+                          }}
+                        >
+                          Edit
+                        </button>
+                      </PermissionGate>
+                      <PermissionGate permission="models.delete" action>
+                        <button
+                          disabled={busy}
+                          className="secondary-button danger-text"
+                          aria-label={`Delete ${m.name}`}
+                          onClick={() => setDeleting(m)}
+                        >
+                          Delete
+                        </button>
+                      </PermissionGate>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -500,7 +503,8 @@ export default function DeviceTypesPage() {
       </Modal>}
       <div className="panel">
         <div className="table-wrap">
-          <table>
+          <table className="fixed-table types-table">
+            <colgroup><col /><col /><col /></colgroup>
             <thead>
               <tr>
                 <th>Name</th>

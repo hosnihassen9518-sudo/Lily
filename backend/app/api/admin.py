@@ -2,7 +2,7 @@ from app.services.access_sessions import can_manage_device, can_access_home
 import hashlib
 import secrets
 from typing import Literal
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -17,14 +17,14 @@ from app.models.user import User
 from app.models.access_control import ServicePrincipal
 from app.schemas.admin import ActiveUpdate
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
-from app.models.device_lifecycle import DeviceModel, DeviceOperation, FirmwareProgram
+from app.models.device_lifecycle import AppSetting, DeviceModel, DeviceOperation, FirmwareProgram
 from app.services.device_features import (
     FEATURES,
     model_capabilities,
     validate_capabilities,
 )
 from app.services.firmware_programs import (
-    MAX_ARCHIVE_BYTES, PROFILES, program_for, serialize_profile, serialize_program,
+    MAX_ARCHIVE_BYTES, PROFILES, bundled_source, program_for, serialize_profile, serialize_program,
     validate_archive, validate_variables,
 )
 
@@ -127,7 +127,7 @@ class FirmwareDetails(BaseModel):
     key: str = Field(pattern=r'^[a-z0-9_-]+$', max_length=80)
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default='', max_length=500)
-    profile: Literal['lily_led_strip', 'lily_v2']
+    profile: Literal['lily_led_strip', 'lily_gpio_light', 'lily_v2']
     variables: dict[str, StrictInt] = Field(default_factory=dict)
     revision: int | None = Field(default=None, ge=1)
 
@@ -144,10 +144,15 @@ def firmware_programs(db: Session = Depends(get_db)):
 @router.get('/firmware-programs/{key}/source')
 def firmware_program_source(key: str, db: Session = Depends(get_db)):
     program = db.get(FirmwareProgram, key)
-    if program is None or program.archive is None:
-        raise HTTPException(404, 'No source ZIP was uploaded for this program.')
+    if program is None:
+        raise HTTPException(404, 'Firmware program not found.')
+    source = program.archive
+    if source is None:
+        from app.services.usb_firmware import require_builder
+
+        source = bundled_source(program, require_builder())
     return Response(
-        program.archive, media_type='application/zip',
+        source, media_type='application/zip',
         headers={'Content-Disposition': f'attachment; filename="{program.key}.zip"', 'Cache-Control': 'no-store'},
     )
 
@@ -357,6 +362,41 @@ class UsbComplete(UsbBoard):
     completion_token: str = Field(pattern=r'^[a-f0-9]{64}$')
 
 
+class UsbFlashPolicy(BaseModel):
+    allow_http: bool = Field(strict=True)
+
+
+def allow_http_flashing(db):
+    policy = db.get(AppSetting, 'usb_flash_policy')
+    return policy is None or policy.value_json['allow_http']
+
+
+@router.get('/usb-flash-policy', response_model=UsbFlashPolicy)
+def usb_flash_policy(db: Session = Depends(get_db)):
+    return {'allow_http': allow_http_flashing(db)}
+
+
+@router.patch('/usb-flash-policy', response_model=UsbFlashPolicy)
+def update_usb_flash_policy(payload: UsbFlashPolicy, db: Session = Depends(get_db)):
+    from app.services.rbac import lock_security
+
+    lock_security(db)
+    policy = db.get(AppSetting, 'usb_flash_policy')
+    if policy is None:
+        policy = AppSetting(key='usb_flash_policy')
+        db.add(policy)
+    policy.value_json = payload.model_dump()
+    db.commit()
+    return payload
+
+
+def require_usb_transport(request: Request, db: Session = Depends(get_db)):
+    from app.services.rate_limits import is_https
+
+    if not allow_http_flashing(db) and not is_https(request):
+        raise HTTPException(403, 'USB flashing over HTTP is disabled in Settings. Open Lily over HTTPS.')
+
+
 def require_usb_access(actor, *extra):
     access = actor._access
     if access.auth_method != 'portal' or not {'inventory.change', 'inventory.export_secrets', *extra}.issubset(access.permissions):
@@ -377,7 +417,7 @@ def usb_device(db, actor, board):
     return device, binding
 
 
-@router.get('/usb-flash/models')
+@router.get('/usb-flash/models', dependencies=[Depends(require_usb_transport)])
 def usb_flash_models(actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_usb_access(actor)
     return [{'key': model.key, 'name': model.name, 'firmware_profile': profile} for model, profile in db.execute(
@@ -387,7 +427,7 @@ def usb_flash_models(actor: User = Depends(get_current_user), db: Session = Depe
     )]
 
 
-@router.get('/usb-flash/devices/{serial_number}')
+@router.get('/usb-flash/devices/{serial_number}', dependencies=[Depends(require_usb_transport)])
 def usb_flash_device(serial_number: str, mac: str = Query(...), actor: User = Depends(get_current_user),
                      db: Session = Depends(get_db)):
     from app.services.device_features import associated_model
@@ -406,7 +446,7 @@ def usb_flash_device(serial_number: str, mac: str = Query(...), actor: User = De
             'factory_pending': bool(binding and binding.pending_mode == 'blank' and binding.pending_package)}
 
 
-@router.get('/usb-flash/recovery/{mac}')
+@router.get('/usb-flash/recovery/{mac}', dependencies=[Depends(require_usb_transport)])
 def usb_flash_recovery(mac: str, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
     from app.models.device_provisioning import UsbProvisioning
     from app.services.usb_firmware import open_package
@@ -428,7 +468,7 @@ def usb_flash_recovery(mac: str, actor: User = Depends(get_current_user), db: Se
             'firmware_profile': package.get('firmware_profile') or package['model_key']}
 
 
-@router.post('/usb-flash/package')
+@router.post('/usb-flash/package', dependencies=[Depends(require_usb_transport)])
 def usb_flash_package(payload: UsbPackageRequest, response: Response,
                       actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
     from app.api.device_operations import require_cleanup_complete, require_mutable
@@ -551,7 +591,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
     return package
 
 
-@router.post('/usb-flash/reset')
+@router.post('/usb-flash/reset', dependencies=[Depends(require_usb_transport)])
 def usb_flash_reset(payload: UsbBoard, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
     from app.api.device_operations import require_cleanup_complete, request_device_reset
 
@@ -570,7 +610,7 @@ def usb_flash_reset(payload: UsbBoard, actor: User = Depends(get_current_user), 
     return request_device_reset(db, device, actor)
 
 
-@router.post('/usb-flash/complete')
+@router.post('/usb-flash/complete', dependencies=[Depends(require_usb_transport)])
 def usb_flash_complete(payload: UsbComplete, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
     from app.services.access_audit import audit
     from app.services.rbac import lock_security

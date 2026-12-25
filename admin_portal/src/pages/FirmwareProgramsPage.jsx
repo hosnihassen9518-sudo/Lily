@@ -113,7 +113,8 @@ export default function FirmwareProgramsPage() {
       {pageError && <div className="alert error" role="alert">{pageError}</div>}
       {notice && <div className="alert success" role="status">{notice}</div>}
       <div className="panel table-wrap">
-        <table>
+        <table className="fixed-table firmware-table">
+          <colgroup><col /><col /><col /><col className="revision-column" /><col className="firmware-actions-column" /></colgroup>
           <thead>
             <tr><th>Program</th><th>Build profile</th><th>Source</th><th>Revision</th><th>Actions</th></tr>
           </thead>
@@ -165,15 +166,15 @@ export default function FirmwareProgramsPage() {
               <input type="file" accept=".zip,application/zip" onChange={(event) => setArchive(event.target.files[0] ?? null)} />
             </label>}
             {canPublish && <p>Up to 16 MiB. Put src/, include/ and any vendored libraries at the ZIP root. Builds use the selected Lily profile and factory configuration.</p>}
-            {draft.source_files?.length > 0 && <>
-              {canPublish && <button className="secondary-button" type="button" onClick={() => download(draft)}>
-                <Download size={16} /> Download uploaded ZIP
-              </button>}
-              <details>
-                <summary>{draft.source_files.length} uploaded files</summary>
-                <ul className="firmware-source-files">{draft.source_files.map((file) => <li key={file}><code>{file}</code></li>)}</ul>
-              </details>
-            </>}
+            {canPublish && draft.revision && (
+              <button className="secondary-button" type="button" onClick={() => download(draft)}>
+                <Download size={16} /> {draft.source_files.length ? "Download uploaded ZIP" : "Download bundled ZIP"}
+              </button>
+            )}
+            {draft.source_files?.length > 0 && <details>
+              <summary>{draft.source_files.length} uploaded files</summary>
+              <ul className="firmware-source-files">{draft.source_files.map((file) => <li key={file}><code>{file}</code></li>)}</ul>
+            </details>}
             {!draft.source_files?.length && <p>Uses the bundled Lily source when no ZIP is supplied.</p>}
           </fieldset>
           {profile && <fieldset className="firmware-form-section" disabled={!canPublish || busy}>
