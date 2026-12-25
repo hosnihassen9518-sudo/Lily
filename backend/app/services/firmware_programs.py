@@ -34,22 +34,38 @@ def gpio(label, default):
     return label, default, 0, 48
 
 
+def xiao_gpio(label, default):
+    return f'XIAO {label}', default, 0, 21
+
+
+XIAO_LED = {'XIAO_LED_PIN': xiao_gpio('LED GPIO', 4)}
+XIAO_AUDIO = {
+    'XIAO_RGB_PIN': xiao_gpio('RGB GPIO', 4),
+    'XIAO_I2S_BCLK_PIN': xiao_gpio('I²S clock GPIO', 6),
+    'XIAO_I2S_LRC_PIN': xiao_gpio('I²S word select GPIO', 7),
+    'XIAO_I2S_DOUT_PIN': xiao_gpio('I²S data GPIO', 10),
+    'XIAO_LIGHT_TOUCH_PIN': xiao_gpio('Light button GPIO', 3),
+    'XIAO_MUSIC_TOUCH_PIN': xiao_gpio('Music button GPIO', 5),
+}
+XIAO_GPIO_PINS = {2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 21}
+
+
 PROFILES = {
     'lily_led_strip': BuildProfile(
         'RGB Light', 'RGB lighting and schedules', 'esp32_test_light', 'led_strip', 0x330000,
-        {'LED_PIN': gpio('LED GPIO', 18), 'LED_COUNT': LED_COUNT, 'LILY_HEARTBEAT_MS': HEARTBEAT},
+        {'LED_PIN': gpio('LED GPIO', 18), 'LED_COUNT': LED_COUNT, 'LILY_HEARTBEAT_MS': HEARTBEAT, **XIAO_LED},
     ),
     'lily_gpio_light': BuildProfile(
         'GPIO Light', 'On/off control for a regular LED', 'esp32_test_light', 'gpio_light', 0x330000,
         {'LED_PIN': gpio('LED GPIO', 18), 'LILY_HEARTBEAT_MS': HEARTBEAT,
-         'LILY_ENABLE_SCHEDULES': ('Scheduling (0 = off, 1 = on)', 0, 0, 1)},
+         'LILY_ENABLE_SCHEDULES': ('Scheduling (0 = off, 1 = on)', 0, 0, 1), **XIAO_LED},
     ),
     'lily_v2': BuildProfile(
         'Light + Music', 'RGB lighting, music, schedules and touch buttons', 'esp32_device', 'lily_v2', 0x300000,
         {'RGB_PIN': gpio('RGB GPIO', 18), 'LED_COUNT': LED_COUNT, 'LILY_HEARTBEAT_MS': HEARTBEAT,
          'LIGHT_TOUCH_PIN': gpio('Light button GPIO', 5), 'MUSIC_TOUCH_PIN': gpio('Music button GPIO', 6),
          'I2S_BCLK_PIN': gpio('I²S clock GPIO', 10), 'I2S_LRC_PIN': gpio('I²S word select GPIO', 40),
-         'I2S_DOUT_PIN': gpio('I²S data GPIO', 15)},
+         'I2S_DOUT_PIN': gpio('I²S data GPIO', 15), **XIAO_AUDIO},
         factory_filesystem=True,
     ),
 }
@@ -109,6 +125,8 @@ def validate_variables(profile, variables):
             minimum, maximum = -(2 ** 31), 2 ** 31 - 1
         else:
             _, _, minimum, maximum = bounds
+        if name.startswith('XIAO_') and name in profile.variables and value not in XIAO_GPIO_PINS:
+            raise HTTPException(422, f'{name} must be a GPIO exposed on the XIAO ESP32-C3.')
         if not minimum <= value <= maximum:
             raise HTTPException(422, f'{name} must be between {minimum} and {maximum}.')
     return variables

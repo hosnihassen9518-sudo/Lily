@@ -1,6 +1,11 @@
 import { md5 } from "@noble/hashes/legacy.js";
 
-const FLASH_SIZE = 16 * 1024 * 1024;
+export const DEFAULT_BOARD = "esp32_s3";
+export const XIAO_BOARD = "xiao_esp32_c3";
+export const USB_BOARDS = {
+  [DEFAULT_BOARD]: { label: "ESP32-S3 N16R8", chip: "ESP32-S3", chipId: 9, flashSize: 16 * 1024 * 1024, audioFs: 0x610000 },
+  [XIAO_BOARD]: { label: "Seeed Studio XIAO ESP32-C3", chip: "ESP32-C3", chipId: 5, flashSize: 4 * 1024 * 1024, audioFs: 0x210000 },
+};
 const PARTITION_ADDRESS = 0x8000;
 const APP_ADDRESS = 0x10000;
 const OTA_ADDRESS = 0xe000;
@@ -41,7 +46,11 @@ export function findIdentity(bytes) {
   return matches.size === 1 ? matches.values().next().value : null;
 }
 
-function partitions(bytes) {
+function hasChipHeader(bytes, target) {
+  return bytes.length >= 24 && bytes[0] === 0xe9 && bytes[12] === target.chipId && bytes[13] === 0;
+}
+
+function partitions(bytes, flashSize) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const entries = [];
   for (let cursor = 0; cursor + 32 <= bytes.length; cursor += 32) {
@@ -50,7 +59,7 @@ function partitions(bytes) {
     if (magic !== 0x50aa) return [];
     const address = view.getUint32(cursor + 4, true);
     const size = view.getUint32(cursor + 8, true);
-    if (!size || address % SECTOR_SIZE || size % SECTOR_SIZE || address + size > FLASH_SIZE) return [];
+    if (!size || address % SECTOR_SIZE || size % SECTOR_SIZE || address + size > flashSize) return [];
     entries.push({ type: bytes[cursor + 2], subtype: bytes[cursor + 3], address, size });
   }
   entries.sort((a, b) => a.address - b.address);
@@ -64,9 +73,9 @@ async function readExact(loader, address, size) {
   return bytes;
 }
 
-async function appIdentity(loader, app) {
+async function appIdentity(loader, app, target) {
   const header = await readExact(loader, app.address, 24);
-  if (header[0] !== 0xe9 || header[1] < 1 || header[1] > 16 || header[12] !== 9 || header[13] !== 0) return null;
+  if (!hasChipHeader(header, target) || header[1] < 1 || header[1] > 16) return null;
   const identities = new Set();
   let offset = 24;
   for (let segment = 0; segment < header[1]; segment++) {
@@ -92,42 +101,50 @@ async function appIdentity(loader, app) {
   return identities.size === 1 ? identities.values().next().value : null;
 }
 
-export async function probeBoard(loader, progress) {
+export async function probeBoard(loader, progress, boardType = DEFAULT_BOARD) {
+  const target = USB_BOARDS[boardType];
   const chip = loader.chip.CHIP_NAME;
   const mac = (await loader.chip.readMac(loader)).toLowerCase();
   const detectedSize = await loader.detectFlashSize();
   const flash_size = detectedSize ? loader.flashSizeBytes(detectedSize) : 0;
-  if (chip !== "ESP32-S3" || flash_size !== FLASH_SIZE || !/^(?:[\da-f]{2}:){5}[\da-f]{2}$/.test(mac)) {
-    throw new Error("This workflow supports ESP32-S3 boards with 16 MB of flash.");
+  if (!target || chip !== target.chip || flash_size !== target.flashSize || !/^(?:[\da-f]{2}:){5}[\da-f]{2}$/.test(mac)) {
+    throw new Error(`The detected ${chip} board (${flash_size / (1024 * 1024)} MiB) does not match the selected board type.`);
   }
-  const features = await loader.chip.getChipFeatures(loader);
-  if (!features.some((feature) => feature.startsWith("Embedded PSRAM 8MB"))) {
+  if (boardType === DEFAULT_BOARD && !(await loader.chip.getChipFeatures(loader))
+    .some((feature) => feature.startsWith("Embedded PSRAM 8MB"))) {
     throw new Error("This workflow requires the ESP32-S3 N16R8 board with 8 MB of embedded PSRAM.");
   }
-  const board = { chip, mac, flash_size };
+  const board = { board_type: boardType, chip, mac, flash_size };
   progress("Checking whether the board is blank…");
   if (await loader.flashMd5sum(0, flash_size) === erasedMd5(flash_size)) return { ...board, kind: "blank" };
   progress("Checking the partition layout and factory identity…");
   const table = await readExact(loader, PARTITION_ADDRESS, SECTOR_SIZE);
-  const entries = partitions(table);
+  const entries = partitions(table, flash_size);
   const app = entries.find(({ type, subtype, address }) => type === 0 && subtype === 0x10 && address === APP_ADDRESS);
   if (!app || !entries.some(({ type, subtype, address, size }) => type === 1 && subtype === 0 && address === OTA_ADDRESS && size === OTA_SIZE)) {
     return { ...board, kind: "unknown" };
   }
-  const ota = await readExact(loader, OTA_ADDRESS, OTA_SIZE);
-  if (!ota.every((byte) => byte === 255) && await sha256(ota) !== BOOT_APP0_SHA256) {
-    return { ...board, kind: "unknown" };
+  const alternates = entries.filter((entry) => entry.type === 0 && entry !== app);
+  if (boardType === XIAO_BOARD) {
+    // The XIAO build has one app slot. The bootloader may initialize OTA
+    // metadata after boot, but it cannot select a second app.
+    if (alternates.length) return { ...board, kind: "unknown" };
+  } else {
+    const ota = await readExact(loader, OTA_ADDRESS, OTA_SIZE);
+    if (!ota.every((byte) => byte === 255) && await sha256(ota) !== BOOT_APP0_SHA256) {
+      return { ...board, kind: "unknown" };
+    }
+    for (const alternate of alternates) {
+      if (await loader.flashMd5sum(alternate.address, alternate.size) !== erasedMd5(alternate.size)) return { ...board, kind: "unknown" };
+    }
   }
-  for (const alternate of entries.filter((entry) => entry.type === 0 && entry !== app)) {
-    if (await loader.flashMd5sum(alternate.address, alternate.size) !== erasedMd5(alternate.size)) return { ...board, kind: "unknown" };
-  }
-  const serial_number = await appIdentity(loader, app);
+  const serial_number = await appIdentity(loader, app, target);
   const layout = { partition_sha256: await sha256(table), appSize: app.size };
   if (!serial_number) return { ...board, ...layout, kind: "unknown" };
   return { ...board, ...layout, kind: "existing", serial_number };
 }
 
-export async function connectBoard(progress) {
+export async function connectBoard(progress, boardType = DEFAULT_BOARD) {
   if (!globalThis.isSecureContext) {
     throw new Error(
       `To use USB over HTTP, trust ${window.location.origin} on this PC in Chrome or Edge. ` +
@@ -145,7 +162,7 @@ export async function connectBoard(progress) {
   const session = { port, loader, transport };
   try {
     await loader.main();
-    return { ...session, board: await probeBoard(loader, progress) };
+    return { ...session, board: await probeBoard(loader, progress, boardType) };
   } catch (error) {
     await closeBoard(session).catch(() => {});
     throw error;
@@ -168,13 +185,17 @@ async function resetBoard(transport) {
   await transport.setRTS(false);
 }
 
-function decode(data) {
-  if (typeof data !== "string" || data.length > FLASH_SIZE * 2) throw new Error("Invalid firmware segment.");
+function decode(data, flashSize) {
+  if (typeof data !== "string" || data.length > flashSize * 2) throw new Error("Invalid firmware segment.");
   return Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
 }
 
 export async function validatePackage(pkg, board, mode, modelKey, expectedProfile = modelKey) {
-  if (pkg.chip !== board.chip || pkg.flash_size !== board.flash_size || pkg.model_key !== modelKey || !serialPattern.test(pkg.serial_number)) {
+  const boardType = board.board_type ?? DEFAULT_BOARD;
+  const target = USB_BOARDS[boardType];
+  if (!target || (pkg.board_type ?? DEFAULT_BOARD) !== boardType
+    || pkg.chip !== target.chip || pkg.flash_size !== target.flashSize
+    || pkg.chip !== board.chip || pkg.flash_size !== board.flash_size || pkg.model_key !== modelKey || !serialPattern.test(pkg.serial_number)) {
     throw new Error("Firmware package does not match the selected model and board.");
   }
   if (mode !== "blank" && (pkg.serial_number !== board.serial_number || pkg.partition_sha256 !== board.partition_sha256)) {
@@ -187,21 +208,21 @@ export async function validatePackage(pkg, board, mode, modelKey, expectedProfil
   const segments = pkg.segments?.slice().sort((a, b) => a.address - b.address) ?? [];
   const allowed = mode === "blank" ? [0, PARTITION_ADDRESS, APP_ADDRESS] : [APP_ADDRESS];
   if (mode === "blank" && segments.some(({ address }) => address === OTA_ADDRESS)) allowed.splice(2, 0, OTA_ADDRESS);
-  if (mode === "blank" && firmwareProfile === "lily_v2") allowed.push(0x610000);
+  if (mode === "blank" && firmwareProfile === "lily_v2") allowed.push(target.audioFs);
   if (segments.length !== allowed.length || segments.some(({ address }, index) => address !== allowed[index])) {
     throw new Error("Firmware package contains an unexpected flash region.");
   }
   const fileArray = [];
   let layout;
   for (const [index, segment] of segments.entries()) {
-    const data = decode(segment.data_base64);
+    const data = decode(segment.data_base64, target.flashSize);
     const end = segment.address + Math.ceil(data.length / SECTOR_SIZE) * SECTOR_SIZE;
-    let limit = mode !== "blank" ? APP_ADDRESS + board.appSize : allowed[index + 1] ?? FLASH_SIZE;
-    if (segment.address === 0 && (data[0] !== 0xe9 || data[2] !== 2 || data[12] !== 9 || data[13] !== 0)) {
-      throw new Error("Factory package requires a DIO bootloader for ESP32-S3.");
+    let limit = mode !== "blank" ? APP_ADDRESS + board.appSize : allowed[index + 1] ?? target.flashSize;
+    if (segment.address === 0 && (!hasChipHeader(data, target) || data[2] !== 2)) {
+      throw new Error("Factory package requires a DIO bootloader for the selected board.");
     }
     if (segment.address === PARTITION_ADDRESS) {
-      layout = partitions(data);
+      layout = partitions(data, target.flashSize);
       if (data.length !== 3072 || !layout.some(({ type, subtype, address }) => type === 0 && subtype === 0x10 && address === APP_ADDRESS)) {
         throw new Error("Factory package contains an unsupported partition table.");
       }
@@ -219,7 +240,7 @@ export async function validatePackage(pkg, board, mode, modelKey, expectedProfil
       limit = partition.address + partition.size;
     }
     if (!data.length || end > limit || await sha256(data) !== segment.sha256) throw new Error("Firmware checksum or flash region validation failed.");
-    if (segment.address === APP_ADDRESS && (data[0] !== 0xe9 || data[12] !== 9 || data[13] !== 0 || findIdentity(data) !== pkg.serial_number)) {
+    if (segment.address === APP_ADDRESS && (!hasChipHeader(data, target) || findIdentity(data) !== pkg.serial_number)) {
       throw new Error("Firmware application does not contain the expected Lily identity.");
     }
     fileArray.push({ address: segment.address, data });
@@ -276,13 +297,19 @@ export async function writeFirmware(session, fileArray, progress) {
   });
 }
 
-export async function verifyBoot(session, serial) {
-  await session.transport.disconnect();
-  await session.port.open({ baudRate: 115200 });
-  const reader = session.port.readable.getReader();
+async function readBootIdentity(port, serial, timeoutMs, onListen, requestIdentity = false) {
+  if (!port.readable || (requestIdentity && !port.writable)) {
+    throw new DOMException("The serial port disconnected.", "NetworkError");
+  }
+  const reader = port.readable.getReader();
+  const writer = requestIdentity ? port.writable.getWriter() : null;
+  const query = new TextEncoder().encode("LILY?\n");
+  const poll = writer && setInterval(() => {
+    if (writer.desiredSize > 0) writer.write(query).catch(() => {});
+  }, 300);
   const decoder = new TextDecoder();
   let buffer = "";
-  const readBoot = async () => {
+  const reading = (async () => {
     while (true) {
       const { value, done } = await reader.read();
       if (done) return false;
@@ -290,19 +317,55 @@ export async function verifyBoot(session, serial) {
       if (buffer.includes(`Lily identity: serial=${serial}\r`) || buffer.includes(`Lily identity: serial=${serial}\n`)) return true;
       buffer = buffer.slice(-512);
     }
-  };
-  const reading = readBoot();
-  // Avoid an unhandled rejection if the port disconnects while resetting it.
+  })();
   reading.catch(() => {});
   let timeout;
   try {
-    await resetBoard(session.transport);
-    const booted = await Promise.race([reading, new Promise((resolve) => { timeout = setTimeout(() => resolve(false), 35000); })]);
-    if (!booted) throw new Error("Flash verified, but the expected Lily identity did not appear after reboot.");
+    await onListen?.();
+    return await Promise.race([reading, new Promise((resolve) => { timeout = setTimeout(() => resolve(false), timeoutMs); })]);
   } finally {
+    clearInterval(poll);
     clearTimeout(timeout);
+    writer?.releaseLock();
     await reader.cancel().catch(() => {});
     reader.releaseLock();
+  }
+}
+
+async function verifyXiaoBoot(session, serial) {
+  const { port, transport } = session;
+  const deadline = Date.now() + 35000;
+  let reset = true;
+  while (Date.now() < deadline) {
+    let opened = false;
+    try {
+      await port.open({ baudRate: 115200 });
+      opened = true;
+      const onListen = reset ? () => resetBoard(transport) : undefined;
+      reset = false;
+      if (await readBootIdentity(port, serial, Math.min(8000, deadline - Date.now()), onListen, true)) return;
+    } catch (error) {
+      // The native USB serial interface can disappear during the reset.
+      if (error.name !== "NetworkError" && error.name !== "InvalidStateError") throw error;
+    } finally {
+      if (opened) await port.close().catch(() => {});
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  throw new Error("The XIAO firmware was written, but Lily’s boot identity was not detected. Tap RESET without holding BOOT, then reconnect and resume the flash.");
+}
+
+export async function verifyBoot(session, serial) {
+  await session.transport.disconnect();
+  if (session.board?.board_type === XIAO_BOARD) {
+    await verifyXiaoBoot(session, serial);
+    return;
+  }
+  await session.port.open({ baudRate: 115200 });
+  try {
+    const booted = await readBootIdentity(session.port, serial, 35000, () => resetBoard(session.transport));
+    if (!booted) throw new Error("Flash verified, but the expected Lily identity did not appear after reboot.");
+  } finally {
     await session.port.close();
   }
 }

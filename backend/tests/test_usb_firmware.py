@@ -13,7 +13,7 @@ def test_factory_package_retries_keep_one_identity(client, db, admin, owner, mon
     seed_models(db)
     builds = []
 
-    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive):
+    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type):
         assert f'#define DEVICE_SERIAL "{serial}"' in header
         builds.append(serial)
         return {'serial_number': serial, 'model_key': model_key, 'segments': []}
@@ -97,7 +97,7 @@ def test_interrupted_update_reuses_staged_image_and_identity(client, db, admin, 
     payload = {**BOARD, 'mode': 'keep', 'serial_number': serial, 'partition_sha256': digest}
     calls = []
 
-    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive):
+    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type):
         assert not factory
         calls.append(serial)
         return {'serial_number': serial, 'model_key': model_key, 'partition_sha256': partition_sha256,
@@ -150,3 +150,38 @@ def test_http_flashing_can_be_disabled_and_checks_proxy_trust(client, db, admin,
     assert client.get(f'{USB}/models', headers=forwarded).status_code == 200
     assert client.patch(policy, json={'allow_http': True}, headers=admin).json() == {'allow_http': True}
     assert client.get(f'{USB}/models', headers=admin).status_code == 200
+
+
+def test_xiao_uses_board_specific_package_and_cannot_resume_as_s3(client, db, admin, monkeypatch):
+    from app.services import usb_firmware
+
+    seed_models(db)
+    built = []
+
+    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type):
+        built.append(board_type)
+        return {'serial_number': serial, 'model_key': model_key, 'board_type': board_type, 'segments': []}
+
+    monkeypatch.setattr(usb_firmware, 'require_builder', lambda: None)
+    monkeypatch.setattr(usb_firmware, 'build_package', build)
+    xiao = {**BOARD, 'board_type': 'xiao_esp32_c3', 'chip': 'ESP32-C3', 'flash_size': 4 * 1024 * 1024,
+            'mode': 'blank', 'model_key': 'lily_v2'}
+    assert client.post(f'{USB}/package', json={**xiao, 'flash_size': BOARD['flash_size']}, headers=admin).status_code == 422
+    first = client.post(f'{USB}/package', json=xiao, headers=admin)
+    assert first.status_code == 200, first.text
+    assert built == ['xiao_esp32_c3']
+    assert client.post(f'{USB}/package', json={**xiao, 'resume': True}, headers=admin).json() == first.json()
+    mismatch = {'mode': 'blank', 'model_key': 'lily_v2', 'resume': True, **BOARD}
+    assert client.post(f'{USB}/package', json=mismatch, headers=admin).status_code == 409
+
+
+def test_xiao_uses_its_own_pin_defaults_and_drops_s3_factory_build_flags():
+    from app.services.usb_firmware import build_variables, XIAO_BOARD
+
+    audio = build_variables('lily_v2', {'RGB_PIN': 18, 'XIAO_RGB_PIN': 5}, XIAO_BOARD)
+    assert audio['XIAO_RGB_PIN'] == 5
+    assert audio['XIAO_I2S_LRC_PIN'] == 7
+    assert audio['LILY_V2_CONFIG'] is None
+    light = build_variables('lily_gpio_light', {'LED_PIN': 18}, XIAO_BOARD)
+    assert light['LED_PIN'] == 4
+    assert light['LILY_LED_STRIP'] is None

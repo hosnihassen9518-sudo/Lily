@@ -85,6 +85,25 @@ For example, Bear and Rabbit can both select Light + Music while a gaming light
 selects RGB Light. Use a product's **Flash over USB** action for a blank or
 existing board. USB access requires desktop Chrome or Edge.
 
+### Choose a board
+
+In the USB dialog, select **ESP32-S3 N16R8 (16 MiB)** or **Seeed Studio
+XIAO ESP32-C3 (4 MiB)** before connecting. Lily verifies the detected chip and
+flash size, then builds the product's assigned program for the selected board.
+The bundled light, schedule, RGB and audio programs can use either board.
+Custom source ZIPs need to compile on the selected board.
+
+The XIAO uses its own pin defaults. The firmware editor labels the settings
+that apply to the XIAO, so an S3 GPIO setting does not override XIAO wiring.
+For regular LEDs and RGB strips the XIAO defaults to GPIO4 (D2). For speaker
+wiring, use the [XIAO pin table](../esp32_device/README.md#touch-buttons-and-xiao-wiring).
+
+If the XIAO does not connect, hold **BOOT**, press and release **RESET**,
+then release **BOOT** and select the serial port again. If boot verification
+needs a manual restart, press **RESET** with **BOOT** released. Factory flash
+expects a blank or previously staged board, and updates expect an existing
+Lily identity and a matching partition layout.
+
 ### USB flashing on a LAN over HTTP
 
 **Settings → General → USB flashing** allows HTTP by default. Turn it off

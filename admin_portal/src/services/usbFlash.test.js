@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { closeBoard, findIdentity, probeBoard, validatePackage, verifyResume, writeFirmware } from "./usbFlash";
+import { closeBoard, findIdentity, probeBoard, validatePackage, verifyBoot, verifyResume, writeFirmware } from "./usbFlash";
 
 const flashSize = 16 * 1024 * 1024;
 const serial = "LILY-A1B2C3D4E5F60708";
@@ -8,22 +8,22 @@ const digest = (bytes, kind = "sha256") => createHash(kind).update(bytes).digest
 const erased = (size) => new Uint8Array(size).fill(255);
 const encoder = new TextEncoder();
 
-function appImage() {
+function appImage(chipId = 9) {
   const image = new Uint8Array(128);
   const header = new DataView(image.buffer);
   image[0] = 0xe9;
   image[1] = 1;
-  image[12] = 9;
+  image[12] = chipId;
   header.setUint32(24, 0x3c000020, true);
   header.setUint32(28, 96, true);
   image.set(encoder.encode(serial), 42);
   return image;
 }
 
-function partitionTable() {
+function partitionTable(entries = [[1, 0, 0xe000, 0x2000], [0, 0x10, 0x10000, 0x300000], [0, 0x11, 0x310000, 0x300000]]) {
   const table = erased(4096);
   const view = new DataView(table.buffer);
-  for (const [index, [type, subtype, address, size]] of [[1, 0, 0xe000, 0x2000], [0, 0x10, 0x10000, 0x300000], [0, 0x11, 0x310000, 0x300000]].entries()) {
+  for (const [index, [type, subtype, address, size]] of entries.entries()) {
     const offset = index * 32;
     view.setUint16(offset, 0x50aa, true);
     table[offset + 2] = type;
@@ -77,6 +77,58 @@ describe("USB flash guards", () => {
     await expect(probeBoard(loader, () => {})).resolves.toMatchObject({ kind: "existing", serial_number: serial, partition_sha256: digest(table) });
     flash[0x310000] = 0;
     await expect(probeBoard(loader, () => {})).resolves.toMatchObject({ kind: "unknown" });
+  });
+
+  it("probes a XIAO with a single app and initialized OTA metadata", async () => {
+    const flash = erased(4 * 1024 * 1024);
+    const loader = loaderFor(flash);
+    loader.chip.CHIP_NAME = "ESP32-C3";
+    const boardType = "xiao_esp32_c3";
+    await expect(probeBoard(loader, () => {})).rejects.toThrow("does not match");
+    await expect(probeBoard(loader, () => {}, boardType)).resolves.toMatchObject({ kind: "blank", board_type: boardType });
+    const table = partitionTable([[1, 0, 0xe000, 0x2000], [0, 0x10, 0x10000, 0x200000]]);
+    flash.set(table, 0x8000);
+    flash.set(appImage(5), 0x10000);
+    flash[0xe000] = 1;
+    await expect(probeBoard(loader, () => {}, boardType)).resolves.toMatchObject({
+      kind: "existing", serial_number: serial, appSize: 0x200000, partition_sha256: digest(table),
+    });
+  });
+
+  it("requires the XIAO image chip and its own factory filesystem address", async () => {
+    const target = { chip: "ESP32-C3", board_type: "xiao_esp32_c3", flash_size: 4 * 1024 * 1024 };
+    const table = partitionTable([[1, 0, 0xe000, 0x2000], [0, 0x10, 0x10000, 0x200000], [1, 0x82, 0x210000, 0x1e0000]]);
+    const boot = appImage(5);
+    boot[2] = 2;
+    const pkg = { ...target, model_key: "lily_v2", serial_number: serial, partition_sha256: digest(table),
+      segments: [segment(0, boot), segment(0x8000, table.subarray(0, 3072)), segment(0x10000, appImage(5)),
+        segment(0x210000, erased(0x1e0000))] };
+    await expect(validatePackage(pkg, target, "blank", "lily_v2")).resolves.toHaveLength(4);
+    await expect(validatePackage({ ...pkg, board_type: "esp32_s3" }, target, "blank", "lily_v2")).rejects.toThrow();
+    const wrongChip = [...pkg.segments];
+    wrongChip[2] = segment(0x10000, appImage());
+    await expect(validatePackage({ ...pkg, segments: wrongChip }, target, "blank", "lily_v2")).rejects.toThrow();
+  });
+
+  it("reopens the XIAO USB port after re-enumeration and queries the running Lily identity", async () => {
+    const port = { readable: null, writable: null, close: vi.fn(async () => {
+      port.readable = null;
+      port.writable = null;
+    }) };
+    port.open = vi.fn()
+      .mockRejectedValueOnce(new DOMException("USB disconnected", "NetworkError"))
+      .mockImplementationOnce(async () => {
+        let input;
+        port.readable = new ReadableStream({ start(controller) { input = controller; } });
+        port.writable = new WritableStream({ write(data) {
+          expect(new TextDecoder().decode(data)).toBe("LILY?\n");
+          input.enqueue(encoder.encode(`Lily identity: serial=${serial}\r\n`));
+        } });
+      });
+    const transport = { disconnect: vi.fn(), setDTR: vi.fn(), setRTS: vi.fn() };
+    await verifyBoot({ port, transport, board: { board_type: "xiao_esp32_c3" } }, serial);
+    expect(port.open).toHaveBeenCalledTimes(2);
+    expect(port.close).toHaveBeenCalledTimes(1);
   });
 
   it("validates the app-only update and refuses wrong identity, region, layout and checksum", async () => {

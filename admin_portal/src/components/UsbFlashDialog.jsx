@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
-import { closeBoard, connectBoard, factoryImageMatches, validatePackage, verifyBoot, verifyResume, writeFirmware } from "../services/usbFlash";
+import { DEFAULT_BOARD, USB_BOARDS, XIAO_BOARD, closeBoard, connectBoard, factoryImageMatches, validatePackage, verifyBoot, verifyResume, writeFirmware } from "../services/usbFlash";
 import Modal from "./Modal";
 
 export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly = false, product, onClose, onComplete }) {
@@ -11,6 +11,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   const mounted = useRef(true);
   const running = useRef(false);
   const [board, setBoard] = useState(null);
+  const [boardType, setBoardType] = useState(DEFAULT_BOARD);
   const [device, setDevice] = useState(null);
   const [recovery, setRecovery] = useState(null);
   const [models, setModels] = useState([]);
@@ -85,13 +86,13 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
     if (loadingModels || modelLoadError) return;
     if (factoryOnly && !models.some(model => model.key === modelKey)) return;
     return perform(async () => {
-      const next = await connectBoard(setProgress);
+      const next = await connectBoard(setProgress, boardType);
       session.current = next;
       try {
         let detected = next.board;
         const pending = detected.partition_sha256 ? await api.usbFlashRecovery(detected.mac) : null;
         if (pending) {
-          if (pending.partition_sha256 !== detected.partition_sha256 ||
+          if ((pending.board_type && pending.board_type !== boardType) || pending.partition_sha256 !== detected.partition_sha256 ||
               (detected.serial_number && pending.serial_number !== detected.serial_number)) {
             throw new Error("The board does not match the saved USB update.");
           }
@@ -152,7 +153,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
       const existing = board.kind === "existing";
       const selectedMode = recovery?.mode ?? (resetReady ? "reset" : existing ? "keep" : "blank");
       const { chip, mac, flash_size, serial_number, partition_sha256 } = board;
-      const payload = { mode: selectedMode, chip, mac, flash_size, model_key: modelKey };
+      const payload = { mode: selectedMode, board_type: boardType, chip, mac, flash_size, model_key: modelKey };
       if (selectedMode !== "blank") Object.assign(payload, { serial_number, partition_sha256 });
       if (board.kind === "unknown" || recovery) payload.resume = true;
       let writing = false;
@@ -216,6 +217,17 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   return (
     <Modal title={product ? `Flash ${product.name} over USB` : factoryOnly ? "Add device" : "Flash Lily over USB"} onClose={dismiss}>
       <div className="form-grid" aria-busy={busy}>
+        {!completion && <label>
+          Board type
+          <select value={boardType} onChange={(event) => setBoardType(event.target.value)} disabled={busy || !!board || !!resetTarget}>
+            {Object.entries(USB_BOARDS).map(([key, target]) => (
+              <option key={key} value={key}>{target.label} ({target.flashSize / (1024 * 1024)} MiB)</option>
+            ))}
+          </select>
+        </label>}
+        {!board && !completion && boardType === XIAO_BOARD && (
+          <p>If USB cannot connect, hold BOOT, tap RESET, then release BOOT and select the serial port again.</p>
+        )}
         {factoryOnly && !completion && (
           <>
             <label>
@@ -248,7 +260,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
             <dt>Board MAC</dt><dd className="mono">{board.mac}</dd>
             <dt>Serial number</dt><dd>{board.serial_number || "Unassigned"}</dd>
           </dl>
-        ) : <p>{board.chip} · 16 MB flash · {board.mac}</p>)}
+        ) : <p>{board.chip} · {board.flash_size / (1024 * 1024)} MiB flash · {board.mac}</p>)}
         {board?.kind === "blank" && <p>{factoryOnly
           ? "Blank board verified. Push configuration to install the selected model’s firmware and assign its factory serial."
           : product ? "Blank board verified. Flash firmware to create its factory identity."

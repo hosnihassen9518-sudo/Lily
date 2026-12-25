@@ -11,6 +11,7 @@
 #include <mutex>
 
 #include "lily_factory_config.h"
+#include "lily_usb_identity.h"
 #include "board_pins.h"
 #include "device_lifecycle.h"
 #include "device_message_rules.h"
@@ -950,6 +951,9 @@ void setup() {
 }
 
 void loop() {
+#if defined(ARDUINO_XIAO_ESP32C3)
+  pollLilyUsbIdentity();
+#endif
   pollDeviceLifecycle();
   pollBleProvisioning();
   if(allowsUserFileMutation(deviceResetPending()))webServer.handleClient();

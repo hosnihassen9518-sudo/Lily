@@ -10,7 +10,8 @@ vi.mock("../services/api", () => ({ api: {
   usbFlashModels: vi.fn(), usbFlashDevice: vi.fn(), usbFlashRecovery: vi.fn(), usbFlashPackage: vi.fn(),
   usbFlashReset: vi.fn(), usbFlashComplete: vi.fn(),
 } }));
-vi.mock("../services/usbFlash", () => ({
+vi.mock("../services/usbFlash", async (importOriginal) => ({
+  ...await importOriginal(),
   closeBoard: vi.fn(), connectBoard: vi.fn(), factoryImageMatches: vi.fn(), validatePackage: vi.fn(),
   verifyBoot: vi.fn(), verifyResume: vi.fn(), writeFirmware: vi.fn(),
 }));
@@ -42,7 +43,7 @@ describe("admin USB flashing", () => {
     fireEvent.change(select, { target: { value: model.key } });
     fireEvent.click(screen.getByRole("button", { name: "Flash firmware" }));
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "blank" });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, board_type: "esp32_s3", model_key: model.key, mode: "blank" });
     expect(usb.verifyBoot).toHaveBeenCalledWith(expect.anything(), serial_number);
     expect(api.usbFlashComplete).toHaveBeenCalledWith({ mac: hardware.mac, serial_number, mode: "blank", completion_token: "staged-package-token" });
     expect(usb.verifyBoot.mock.invocationCallOrder[0]).toBeLessThan(api.usbFlashComplete.mock.invocationCallOrder[0]);
@@ -55,7 +56,7 @@ describe("admin USB flashing", () => {
     connect();
     fireEvent.click(await screen.findByRole("button", { name: "Flash firmware" }));
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: "bear", mode: "blank" });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, board_type: "esp32_s3", model_key: "bear", mode: "blank" });
     expect(usb.validatePackage).toHaveBeenCalledWith(expect.anything(), expect.anything(), "blank", "bear", "lily_v2");
   });
 
@@ -69,6 +70,18 @@ describe("admin USB flashing", () => {
     expect(api.usbFlashReset).not.toHaveBeenCalled();
   });
 
+  it("uses the selected XIAO board for detection and the factory package", async () => {
+    const xiao = { ...hardware, board_type: "xiao_esp32_c3", chip: "ESP32-C3", flash_size: 4194304 };
+    usb.connectBoard.mockResolvedValue({ board: { ...xiao, kind: "blank" } });
+    render(<UsbFlashDialog product={model} allowFactory onClose={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Board type"), { target: { value: xiao.board_type } });
+    connect();
+    expect(usb.connectBoard).toHaveBeenCalledWith(expect.any(Function), xiao.board_type);
+    fireEvent.click(await screen.findByRole("button", { name: "Flash firmware" }));
+    await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...xiao, model_key: model.key, mode: "blank" });
+  });
+
   it("defaults to keeping identity and settings", async () => {
     usb.connectBoard.mockResolvedValue({ board: existing });
     render(<UsbFlashDialog onClose={vi.fn()} />);
@@ -76,7 +89,7 @@ describe("admin USB flashing", () => {
     expect((await screen.findByLabelText("Existing device")).value).toBe("keep");
     fireEvent.click(screen.getByRole("button", { name: "Flash firmware" }));
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "keep", serial_number, partition_sha256: "layout" });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, board_type: "esp32_s3", model_key: model.key, mode: "keep", serial_number, partition_sha256: "layout" });
     expect(api.usbFlashReset).not.toHaveBeenCalled();
   });
 
@@ -110,7 +123,7 @@ describe("admin USB flashing", () => {
     connect();
     fireEvent.click(await screen.findByRole("button", { name: "Resume factory flash" }));
     await screen.findByText("Boot identity missing");
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "blank", resume: true });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, board_type: "esp32_s3", model_key: model.key, mode: "blank", resume: true });
     expect(usb.verifyResume.mock.invocationCallOrder[0]).toBeLessThan(usb.writeFirmware.mock.invocationCallOrder[0]);
     expect(api.usbFlashComplete).not.toHaveBeenCalled();
   });
@@ -135,7 +148,7 @@ describe("admin USB flashing", () => {
     connect();
     fireEvent.click(await screen.findByRole("button", { name: "Resume firmware update" }));
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, mode: "keep", model_key: model.key, serial_number, partition_sha256: "layout", resume: true });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, board_type: "esp32_s3", mode: "keep", model_key: model.key, serial_number, partition_sha256: "layout", resume: true });
     expect(usb.verifyResume).not.toHaveBeenCalled();
   });
 });
@@ -158,7 +171,7 @@ describe("Add device over COM", () => {
 
     fireEvent.click(push);
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
-    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "blank" });
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, board_type: "esp32_s3", model_key: model.key, mode: "blank" });
     expect(usb.verifyBoot.mock.invocationCallOrder[0]).toBeLessThan(api.usbFlashComplete.mock.invocationCallOrder[0]);
   });
 

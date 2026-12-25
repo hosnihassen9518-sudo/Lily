@@ -350,6 +350,7 @@ class UsbBoard(BaseModel):
 
 class UsbPackageRequest(UsbBoard):
     mode: Literal['blank', 'keep', 'reset']
+    board_type: Literal['esp32_s3', 'xiao_esp32_c3'] = 'esp32_s3'
     chip: str = Field(max_length=80)
     flash_size: int
     model_key: str | None = Field(default=None, max_length=80)
@@ -465,7 +466,8 @@ def usb_flash_recovery(mac: str, actor: User = Depends(get_current_user), db: Se
     package = open_package(board.board_mac, binding.pending_package)
     return {'serial_number': device.serial_number, 'model_key': package['model_key'], 'name': device.name or device.model,
             'mode': binding.pending_mode, 'partition_sha256': package['partition_sha256'],
-            'firmware_profile': package.get('firmware_profile') or package['model_key']}
+            'firmware_profile': package.get('firmware_profile') or package['model_key'],
+            'board_type': package.get('board_type', 'esp32_s3')}
 
 
 @router.post('/usb-flash/package', dependencies=[Depends(require_usb_transport)])
@@ -478,12 +480,13 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
     from app.services.device_inventory import create_inventory
     from app.services.provisioning_archive import stored_config
     from app.services.rbac import lock_security
-    from app.services.usb_firmware import FLASH_SIZE, build_package, open_package, require_builder, seal_package
+    from app.services.usb_firmware import USB_BOARDS, build_package, matches_board, open_package, require_builder, seal_package
 
     require_usb_access(actor, *(['inventory.create'] if payload.mode == 'blank' else []))
     response.headers['Cache-Control'] = 'no-store'
-    if payload.chip != 'ESP32-S3' or payload.flash_size != FLASH_SIZE:
-        raise HTTPException(422, 'This workflow supports ESP32-S3 boards with 16 MiB flash.')
+    target = USB_BOARDS[payload.board_type]
+    if payload.chip != target.chip or payload.flash_size != target.flash_size:
+        raise HTTPException(422, 'Detected chip or flash size does not match the selected board.')
     mac = payload.board_mac
     if payload.mode == 'blank':
         if payload.serial_number or payload.partition_sha256:
@@ -503,6 +506,8 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
                 raise HTTPException(409, 'This board has a pending update. Resume the existing Lily update.')
             if binding.pending_package:
                 package = open_package(mac, binding.pending_package)
+                if not matches_board(package, payload.board_type):
+                    raise HTTPException(409, 'The saved factory package is for a different board type.')
                 db.commit()
                 return package
             if payload.resume:
@@ -535,7 +540,8 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
             if binding.pending_mode != payload.mode:
                 raise HTTPException(409, 'Resume the prepared update before changing the update mode.')
             saved = open_package(mac, binding.pending_package)
-            if not model or saved['model_key'] != model.key or saved['partition_sha256'] != payload.partition_sha256:
+            if (not model or saved['model_key'] != model.key or saved['partition_sha256'] != payload.partition_sha256
+                    or not matches_board(saved, payload.board_type)):
                 raise HTTPException(409, 'The saved update does not match this model and partition layout.')
             return saved
         if payload.resume:
@@ -551,7 +557,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
     package = build_package(
         key, serial, archived['config_header'], factory=payload.mode == 'blank',
         partition_sha256=payload.partition_sha256, profile_key=profile,
-        variables=variables, source_archive=archive,
+        variables=variables, source_archive=archive, board_type=payload.board_type,
     )
     lock_security(db)
     current_product = db.get(DeviceModel, key)
@@ -568,6 +574,8 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
             raise HTTPException(409, 'The pending factory device changed during the build.')
         if binding.pending_package:
             saved = open_package(mac, binding.pending_package)
+            if not matches_board(saved, payload.board_type):
+                raise HTTPException(409, 'The saved factory package is for a different board type.')
             db.commit()
             return saved
         binding.pending_package = seal_package(mac, package)

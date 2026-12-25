@@ -7,6 +7,7 @@
 #include <time.h>
 
 #include "lily_factory_config.h"
+#include "lily_usb_identity.h"
 #ifndef LILY_ENABLE_SCHEDULES
 #define LILY_ENABLE_SCHEDULES 1
 #endif
@@ -22,6 +23,7 @@ Adafruit_NeoPixel strip(LED_COUNT, LED_PIN, NEO_GRB + NEO_KHZ800);
 #include "wifi_transaction.h"
 #include "ble_provisioning.h"
 
+static bool storageReady = false;
 static const char* SCHEDULES_PATH = "/schedules.json";
 static const char* CONFIG_PATH = "/wifi.json";
 
@@ -438,7 +440,7 @@ void setup() {
   lightEnabled = false;
   applyLight();
 
-  const bool storageReady = LittleFS.begin(true);
+  storageReady = LittleFS.begin(true);
   if (!storageReady) Serial.println("LittleFS mount failed");
   beginDeviceLifecycle([](){
     lightEnabled=false;applyLight();homeSsid="";homePassword="";pairingToken="";
@@ -461,6 +463,9 @@ void setup() {
 }
 
 void loop() {
+#if defined(ARDUINO_XIAO_ESP32C3)
+  if (storageReady) pollLilyUsbIdentity();
+#endif
   pollDeviceLifecycle();
   pollBleProvisioning();
 
