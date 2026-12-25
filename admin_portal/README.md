@@ -103,9 +103,11 @@ GPIO2 on C6.
 
 If detection fails on a XIAO, enter its USB bootloader and select the serial
 port again. On a board with BOOT and RESET buttons, hold **BOOT**, press and
-release **RESET**, then release **BOOT**. Factory flash expects a blank or
-previously staged board. Updates require an existing Lily identity and a
-matching partition layout.
+release **RESET**, then release **BOOT**. If an unregistered board contains
+demo or other firmware, select its Lily model, confirm the erase, and choose
+**Erase and install Lily**. The portal prepares and verifies the factory
+package before erasing the board. Known Lily boards use the existing update
+or recovery flow. Updates require a matching partition layout.
 
 ### USB flashing on a LAN over HTTP
 

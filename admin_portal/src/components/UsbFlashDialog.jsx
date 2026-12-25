@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
-import { USB_BOARDS, closeBoard, connectBoard, factoryImageMatches, validatePackage, verifyBoot, verifyResume, writeFirmware } from "../services/usbFlash";
+import { FactoryResumeConflict, USB_BOARDS, closeBoard, connectBoard, eraseFactoryFlash, factoryImageMatches, requireReplaceableFlash, validatePackage, verifyBoot, verifyResume, writeFirmware } from "../services/usbFlash";
 import Modal from "./Modal";
 
 export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly = false, product, onClose, onComplete }) {
@@ -23,6 +23,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   const [resetTarget, setResetTarget] = useState(null);
   const [resetReady, setResetReady] = useState(false);
   const [resetConfirmed, setResetConfirmed] = useState(false);
+  const [eraseConfirmed, setEraseConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
@@ -49,8 +50,16 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
 
   const shownBoard = board ?? detectedBoard;
   const supported = board && board.kind !== "unsupported";
-  const canPush = supported && allowFactory && !!modelKey && board.kind !== "existing"
+  const canReplace = board?.kind === "unknown" && allowFactory &&
+    (device?.status === "available" || device?.replace_flash === true);
+  const showFactoryAction = supported && allowFactory && (
+    board.kind === "blank" || (board.kind === "unknown" && (canReplace || device?.factory_pending))
+  );
+  const canPush = showFactoryAction && !!modelKey && (!canReplace || eraseConfirmed)
     && (!device?.model_key || device.model_key === modelKey);
+  const factoryAction = device?.factory_pending
+    ? factoryOnly ? "Resume configuration push" : "Resume factory flash"
+    : canReplace ? "Erase and install Lily" : factoryOnly ? "Push configuration" : "Flash firmware";
 
   async function disconnect() {
     const current = session.current;
@@ -89,6 +98,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
     if (loadingModels || modelLoadError) return;
     return perform(async () => {
       setDetectedBoard(null);
+      setEraseConfirmed(false);
       const next = await connectBoard(setProgress);
       session.current = next;
       try {
@@ -109,8 +119,16 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         if (resetTarget && (detected.mac !== resetTarget.mac || detected.serial_number !== resetTarget.serial_number)) {
           throw new Error("Reconnect the same Lily board to continue the reset update.");
         }
-        const known = pending ?? (detected.kind === "existing" ? await api.usbFlashDevice(detected.serial_number, detected.mac) : null);
-        if (product && known && known.model_key !== product.key) {
+        let known = pending;
+        if (!known && detected.kind === "existing") {
+          known = await api.usbFlashDevice(detected.serial_number, detected.mac);
+        } else if (!known && detected.kind === "unknown" && allowFactory) {
+          known = await api.usbFlashFactoryStatus(detected.mac);
+          if (known.board_type && known.board_type !== detected.board_type) {
+            throw new Error("The saved factory package is for a different board type.");
+          }
+        }
+        if (product && known && (detected.kind === "existing" || known.model_key) && known.model_key !== product.key) {
           throw new Error(known.model_key
             ? `This board belongs to ${known.name}. Open that product to flash it.`
             : "This board has no product assigned in inventory.");
@@ -156,18 +174,23 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
   function flash() {
     return perform(async () => {
       const current = session.current;
-      if (factoryOnly && !canPush) return;
+      if (board?.kind !== "existing" && !canPush) return;
       if (!current || !supported || !modelKey || (board.kind !== "existing" && !allowFactory)) throw new Error("Connect an authorized board and choose its model.");
       const existing = board.kind === "existing";
       const selectedMode = recovery?.mode ?? (resetReady ? "reset" : existing ? "keep" : "blank");
       const { chip, mac, flash_size, serial_number, partition_sha256, board_type } = board;
       const payload = { mode: selectedMode, board_type, chip, mac, flash_size, model_key: modelKey };
       if (selectedMode !== "blank") Object.assign(payload, { serial_number, partition_sha256 });
-      if (board.kind === "unknown" || recovery) payload.resume = true;
+      if (board.kind === "unknown" && !device?.factory_pending) payload.replace_flash = true;
+      if ((board.kind === "unknown" && device?.factory_pending) || recovery) payload.resume = true;
       let writing = false;
       let written = false;
       let verifying = false;
       try {
+        if (payload.replace_flash) {
+          setProgress("Checking for existing Lily firmware…");
+          await requireReplaceableFlash(current);
+        }
         setProgress("Preparing firmware for this board…");
         const pkg = await api.usbFlashPackage(payload);
         if (typeof pkg.completion_token !== "string" || !pkg.completion_token) throw new Error("The firmware package has no completion token.");
@@ -175,6 +198,10 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         const profile = device?.firmware_profile ?? product?.firmware_profile
           ?? models.find((model) => model.key === modelKey)?.firmware_profile;
         const files = await validatePackage(pkg, board, selectedMode, modelKey, profile);
+        if (payload.replace_flash && !pkg.replace_flash) {
+          throw new Error("The prepared package does not authorize flash replacement. Reconnect before trying again.");
+        }
+        let eraseFirst = Boolean(payload.replace_flash);
         let alreadyWritten = false;
         if (payload.resume && selectedMode === "blank") {
           setProgress("Checking the previous factory write…");
@@ -183,17 +210,28 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
           } catch (err) {
             // An earlier successful boot may have initialized NVS or the file
             // system. In that case verify the installed image without writing.
-            if (!device?.factory_pending || board.serial_number !== pkg.serial_number ||
-                !await factoryImageMatches(current.loader, files)) throw err;
-            alreadyWritten = true;
-            setProgress("Checking the previously written firmware at reboot…");
-            verifying = true;
-            await verifyBoot(current, pkg.serial_number);
+            if (device?.factory_pending && board.serial_number === pkg.serial_number &&
+                await factoryImageMatches(current.loader, files)) {
+              alreadyWritten = true;
+              setProgress("Checking the previously written firmware at reboot…");
+              verifying = true;
+              await verifyBoot(current, pkg.serial_number);
+            } else if (err instanceof FactoryResumeConflict && pkg.replace_flash && canReplace && eraseConfirmed) {
+              setProgress("Checking for existing Lily firmware…");
+              await requireReplaceableFlash(current);
+              eraseFirst = true;
+            } else {
+              throw err;
+            }
           }
         }
         if (!mounted.current) return;
         if (!alreadyWritten) {
           writing = true;
+          if (eraseFirst) {
+            setProgress("Erasing and checking the board’s flash…");
+            await eraseFactoryFlash(current);
+          }
           await writeFirmware(current, files, setProgress);
           written = true;
           setProgress("Flash verified. Checking Lily’s boot identity…");
@@ -203,7 +241,7 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
         setCompletion(result);
         await finish(result);
       } catch (err) {
-        if (writing && !written) throw new Error("Flash did not finish. Reconnect the same board and retry its prepared firmware.");
+        if (writing && !written) throw new Error(`${err.message || "Flash did not finish."} Reconnect the same board and retry its prepared firmware.`);
         throw err;
       } finally {
         if (writing || verifying) {
@@ -270,8 +308,18 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
             : "Blank board verified. Choose the Lily model to create its factory identity."}</p>}
         {factoryOnly && board?.kind === "existing" && <p>This board is already in inventory. Use Flash over USB for firmware updates.</p>}
         {factoryOnly && board && board.kind !== "existing" && device?.model_key && device.model_key !== modelKey
-          && <p>This board has pending setup for {device.name}. Disconnect and select that model to resume.</p>}
-        {board?.kind === "unknown" && <p>This board contains unrecognized flash data. It can only continue a previously prepared factory flash for this board.</p>}
+          && <p>This board has pending setup for {device.name}. Select that model to resume.</p>}
+        {board?.kind === "unknown" && !canReplace && !device?.factory_pending &&
+          <p>Unrecognized flash data was found. Factory erase is unavailable for this board.</p>}
+        {canReplace && <p>This board contains unrecognized flash data.</p>}
+        {canReplace && (
+          <label>
+            <span><input type="checkbox" checked={eraseConfirmed} disabled={busy}
+              onChange={(event) => setEraseConfirmed(event.target.checked)} />
+              I confirm Lily can erase all existing firmware and data on this board.
+            </span>
+          </label>
+        )}
         {supported && board.kind !== "existing" && !allowFactory && <p>Your role cannot create factory devices.</p>}
         {!factoryOnly && !product && supported && board.kind !== "existing" && allowFactory && (
           <label>
@@ -314,11 +362,12 @@ export default function UsbFlashDialog({ allowFactory, allowReset, factoryOnly =
           {!board && !completion && resetTarget && !resetReady && <button type="button" className="primary-button" onClick={() => perform(() => checkReset(resetTarget))} disabled={busy}>Check reset</button>}
           {board?.kind === "existing" && !recovery && mode === "reset" && !resetReady && <button type="button" className="primary-button" onClick={requestReset} disabled={busy || !resetConfirmed}>Reset device</button>}
           {board && <button type="button" className="secondary-button" disabled={busy} onClick={disconnectDetectedBoard}>Disconnect</button>}
-          {factoryOnly && supported && allowFactory && board.kind !== "existing" && <button type="button"
-            className="primary-button" onClick={flash} disabled={busy || !canPush}>
-            {board.kind === "unknown" ? "Resume configuration push" : "Push configuration"}
-          </button>}
-          {!factoryOnly && supported && (recovery || board.kind !== "existing" || mode === "keep" || resetReady) && <button type="button" className="primary-button" onClick={flash} disabled={busy || !modelKey}>{recovery ? "Resume firmware update" : board.kind === "unknown" ? "Resume factory flash" : "Flash firmware"}</button>}
+          {showFactoryAction && <button type="button" className={canReplace ? "secondary-button danger-text" : "primary-button"}
+            onClick={flash} disabled={busy || !canPush}>{factoryAction}</button>}
+          {!factoryOnly && board?.kind === "existing" && (recovery || mode === "keep" || resetReady) &&
+            <button type="button" className="primary-button" onClick={flash} disabled={busy || !modelKey}>
+              {recovery ? "Resume firmware update" : "Flash firmware"}
+            </button>}
           {completion && !finished && <button type="button" className="primary-button" onClick={() => perform(() => finish(completion))} disabled={busy}>Save result</button>}
         </div>
       </div>

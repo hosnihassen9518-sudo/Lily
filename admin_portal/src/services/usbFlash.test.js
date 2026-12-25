@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ESPLoader } from "esptool-js";
-import { closeBoard, connectBoard, findIdentity, probeBoard, validatePackage, verifyBoot, verifyResume, writeFirmware } from "./usbFlash";
+import { closeBoard, connectBoard, eraseFactoryFlash, findIdentity, probeBoard, requireReplaceableFlash, validatePackage, verifyBoot, verifyResume, writeFirmware } from "./usbFlash";
 
 vi.mock("esptool-js", () => ({
   ESPLoader: vi.fn(),
@@ -285,6 +285,28 @@ describe("USB flash guards", () => {
     await expect(verifyResume(loader, flash.length, files)).rejects.toThrow("differs");
     flash[0x9000] = 0;
     await expect(verifyResume(loader, flash.length, files)).rejects.toThrow("outside");
+  });
+
+  it("protects a Lily application even when the partition table is damaged", async () => {
+    const bytes = erased(4 * 1024 * 1024);
+    bytes.set(appImage(13), 0x10000);
+    const loader = loaderFor(bytes);
+    const board = { kind: "unknown", board_type: "xiao_esp32_c6", flash_size: bytes.length };
+    await expect(requireReplaceableFlash({ board, loader })).rejects.toThrow("Existing Lily firmware was found");
+    bytes.fill(255, 0x10000, 0x10080);
+    await expect(requireReplaceableFlash({ board, loader })).resolves.toBeUndefined();
+  });
+
+  it("checks the chip is erased before proceeding with a factory write", async () => {
+    const bytes = erased(4096);
+    bytes[0] = 0;
+    const loader = { ...loaderFor(bytes), eraseFlash: vi.fn(async () => {}) };
+    const board = { mac: "11:22:33:44:55:66", flash_size: bytes.length };
+    await expect(eraseFactoryFlash({ board: { ...board, mac: "11:22:33:44:55:67" }, loader })).rejects.toThrow("board changed");
+    expect(loader.eraseFlash).not.toHaveBeenCalled();
+    await expect(eraseFactoryFlash({ board, loader })).rejects.toThrow("erase could not be verified");
+    loader.eraseFlash.mockImplementation(async () => { bytes.fill(255); });
+    await expect(eraseFactoryFlash({ board, loader })).resolves.toBeUndefined();
   });
 
   it("uses checksum verification without erasing unrelated regions", async () => {

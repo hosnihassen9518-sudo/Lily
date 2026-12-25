@@ -75,7 +75,7 @@ async function readExact(loader, address, size) {
   return bytes;
 }
 
-async function appIdentity(loader, app, target) {
+async function appIdentities(loader, app, target) {
   const header = await readExact(loader, app.address, 24);
   if (!hasChipHeader(header, target) || header[1] < 1 || header[1] > 16) return null;
   const identities = new Set();
@@ -102,7 +102,7 @@ async function appIdentity(loader, app, target) {
     }
     offset += length;
   }
-  return identities.size === 1 ? identities.values().next().value : null;
+  return identities;
 }
 
 function isSerialInterruption(error) {
@@ -174,7 +174,8 @@ export async function probeBoard(loader, progress, detectedBoard) {
       if (await loader.flashMd5sum(alternate.address, alternate.size) !== erasedMd5(alternate.size)) return { ...board, kind: "unknown" };
     }
   }
-  const serial_number = await appIdentity(loader, app, target);
+  const identities = await appIdentities(loader, app, target);
+  const serial_number = identities?.size === 1 ? identities.values().next().value : null;
   const layout = { partition_sha256: await sha256(table), appSize: app.size };
   if (!serial_number) return { ...board, ...layout, kind: "unknown" };
   return { ...board, ...layout, kind: "existing", serial_number };
@@ -331,13 +332,42 @@ export async function factoryImageMatches(loader, files) {
   return true;
 }
 
+export async function requireReplaceableFlash({ board, loader }) {
+  if (board.kind !== "unknown" || board.serial_number) {
+    throw new Error("Factory erase is only available for unrecognized boards without a Lily identity.");
+  }
+  const target = USB_BOARDS[board.board_type];
+  const table = await readExact(loader, PARTITION_ADDRESS, SECTOR_SIZE);
+  const apps = partitions(table, board.flash_size).filter((entry) => entry.type === 0);
+  if (!apps.some(({ address }) => address === APP_ADDRESS)) {
+    apps.push({ address: APP_ADDRESS, size: board.flash_size - APP_ADDRESS });
+  }
+  for (const app of apps) {
+    if ((await appIdentities(loader, app, target))?.size) {
+      throw new Error("Existing Lily firmware was found on this board. Factory erase is blocked.");
+    }
+  }
+}
+
+export async function eraseFactoryFlash({ board, loader }) {
+  if ((await loader.chip.readMac(loader)).toLowerCase() !== board.mac) {
+    throw new Error("The USB board changed before the erase.");
+  }
+  await loader.eraseFlash();
+  if (await loader.flashMd5sum(0, board.flash_size) !== erasedMd5(board.flash_size)) {
+    throw new Error("The flash erase could not be verified.");
+  }
+}
+
+export class FactoryResumeConflict extends Error {}
+
 export async function verifyResume(loader, flashSize, files) {
   // Partial writes may be erased or exactly match the prepared image. Any other
   // data means this is a different board or layout and must not be overwritten.
   let address = 0;
   for (const { address: start, data } of files) {
     if (start > address && await loader.flashMd5sum(address, start - address) !== erasedMd5(start - address)) {
-      throw new Error("The board contains data outside the prepared factory package.");
+      throw new FactoryResumeConflict("The board contains data outside the prepared factory package.");
     }
     const size = Math.ceil(data.length / SECTOR_SIZE) * SECTOR_SIZE;
     const padded = new Uint8Array(size).fill(255);
@@ -347,14 +377,14 @@ export async function verifyResume(loader, flashSize, files) {
       for (let offset = 0; offset < size; offset += 65536) {
         const current = await readExact(loader, start + offset, Math.min(65536, size - offset));
         if (!current.every((byte, index) => byte === 255 || byte === padded[offset + index])) {
-          throw new Error("The board contains data that differs from the prepared factory package.");
+          throw new FactoryResumeConflict("The board contains data that differs from the prepared factory package.");
         }
       }
     }
     address = start + size;
   }
   if (address < flashSize && await loader.flashMd5sum(address, flashSize - address) !== erasedMd5(flashSize - address)) {
-    throw new Error("The board contains data outside the prepared factory package.");
+    throw new FactoryResumeConflict("The board contains data outside the prepared factory package.");
   }
 }
 

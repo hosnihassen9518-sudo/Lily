@@ -356,6 +356,7 @@ class UsbPackageRequest(UsbBoard):
     model_key: str | None = Field(default=None, max_length=80)
     partition_sha256: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     resume: bool = False
+    replace_flash: bool = False
 
 
 class UsbComplete(UsbBoard):
@@ -470,6 +471,40 @@ def usb_flash_recovery(mac: str, actor: User = Depends(get_current_user), db: Se
             'board_type': package.get('board_type', 'esp32_s3')}
 
 
+@router.get('/usb-flash/factory/{mac}', dependencies=[Depends(require_usb_transport)])
+def usb_flash_factory_status(mac: str, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.models.device_provisioning import UsbProvisioning
+    from app.services.device_features import associated_model
+    from app.services.usb_firmware import open_package
+
+    require_usb_access(actor, 'inventory.create')
+    try:
+        board = UsbBoard(mac=mac)
+    except ValueError:
+        raise HTTPException(422, 'Invalid USB board identity.') from None
+    binding = db.get(UsbProvisioning, board.board_mac)
+    if not binding:
+        return {'status': 'available'}
+    device = db.get(Device, binding.device_id)
+    if (not can_manage_device(db, actor, device, 'inventory.change') or device.owner_id is not None
+            or device.lifecycle_status != 'INVENTORY' or binding.completed_token_hash
+            or binding.pending_mode not in {None, 'blank'}):
+        return {'status': 'blocked'}
+    model = associated_model(db, device)
+    if not model:
+        return {'status': 'blocked'}
+    details = {'model_key': model.key, 'name': model.name}
+    if not binding.pending_package:
+        return {'status': 'available', **details}
+    package = open_package(board.board_mac, binding.pending_package)
+    return {
+        'status': 'prepared', **details, 'factory_pending': True,
+        'firmware_profile': package.get('firmware_profile') or model.key,
+        'board_type': package.get('board_type', 'esp32_s3'),
+        'replace_flash': package.get('replace_flash', False),
+    }
+
+
 @router.post('/usb-flash/package', dependencies=[Depends(require_usb_transport)])
 def usb_flash_package(payload: UsbPackageRequest, response: Response,
                       actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -487,6 +522,8 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
     target = USB_BOARDS[payload.board_type]
     if payload.chip != target.chip or payload.flash_size != target.flash_size:
         raise HTTPException(422, 'Detected chip or flash size does not match the selected board.')
+    if payload.replace_flash and (payload.mode != 'blank' or payload.resume):
+        raise HTTPException(422, 'Flash replacement is only available when preparing a factory package.')
     mac = payload.board_mac
     if payload.mode == 'blank':
         if payload.serial_number or payload.partition_sha256:
@@ -497,17 +534,23 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
         binding = db.get(UsbProvisioning, mac)
         if binding:
             device = db.get(Device, binding.device_id)
+            if not can_manage_device(db, actor, device, 'inventory.change'):
+                raise HTTPException(404, 'Device not found in accessible inventory.')
             model = associated_model(db, device)
             if device.owner_id is not None or device.lifecycle_status != 'INVENTORY':
                 raise HTTPException(409, 'This USB board is already in use. Use the existing Lily workflow.')
             if payload.model_key and (not model or model.key != payload.model_key):
                 raise HTTPException(409, 'This board already has a different model assigned.')
+            if payload.replace_flash and binding.completed_token_hash:
+                raise HTTPException(409, 'This USB board has already been provisioned. Use the existing Lily workflow.')
             if binding.pending_package and binding.pending_mode != 'blank':
                 raise HTTPException(409, 'This board has a pending update. Resume the existing Lily update.')
             if binding.pending_package:
                 package = open_package(mac, binding.pending_package)
                 if not matches_board(package, payload.board_type):
                     raise HTTPException(409, 'The saved factory package is for a different board type.')
+                if payload.replace_flash and not package.get('replace_flash'):
+                    raise HTTPException(409, 'A factory package already exists. Reconnect to resume it.')
                 db.commit()
                 return package
             if payload.resume:
@@ -565,15 +608,22 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
     if not current_program or current_program.key != program_key or current_program.revision != revision:
         raise HTTPException(409, 'The product firmware changed during the build. Try flashing again.')
     package['completion_token'] = secrets.token_hex(32)
+    if payload.replace_flash:
+        package['replace_flash'] = True
     if payload.mode == 'blank':
         binding = db.get(UsbProvisioning, mac)
         device = db.get(Device, device_id)
         current_model = associated_model(db, device) if device else None
         if (not binding or binding.device_id != device_id or not current_model or current_model.key != key
-                or device.owner_id is not None or device.lifecycle_status != 'INVENTORY'):
+                or device.owner_id is not None or device.lifecycle_status != 'INVENTORY'
+                or (payload.replace_flash and binding.completed_token_hash)):
             raise HTTPException(409, 'The pending factory device changed during the build.')
         if binding.pending_package:
+            if binding.pending_mode != 'blank':
+                raise HTTPException(409, 'This board has a pending update. Resume the existing Lily update.')
             saved = open_package(mac, binding.pending_package)
+            if payload.replace_flash and not saved.get('replace_flash'):
+                raise HTTPException(409, 'A factory package already exists. Reconnect to resume it.')
             if not matches_board(saved, payload.board_type):
                 raise HTTPException(409, 'The saved factory package is for a different board type.')
             db.commit()

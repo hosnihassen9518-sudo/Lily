@@ -134,6 +134,7 @@ def test_http_flashing_can_be_disabled_and_checks_proxy_trust(client, db, admin,
     requests = [
         ('GET', 'models', None),
         ('GET', 'devices/LILY-CHECK?mac=1234567890ab', None),
+        ('GET', 'factory/1234567890ab', None),
         ('GET', 'recovery/1234567890ab', None),
         ('POST', 'package', {**BOARD, 'mode': 'blank', 'model_key': 'lily_v2'}),
         ('POST', 'reset', {'mac': BOARD['mac'], 'serial_number': 'LILY-CHECK'}),
@@ -190,3 +191,32 @@ def test_xiao_uses_its_own_pin_defaults_and_drops_s3_factory_build_flags():
     assert light['LILY_LED_STRIP'] is None
     c6 = build_variables('lily_gpio_light', {'LED_PIN': 18, 'XIAO_LED_PIN': 4}, XIAO_C6_BOARD)
     assert c6['LED_PIN'] == 2
+
+
+def test_unrecognized_factory_flash_requires_explicit_replacement_and_cannot_reprovision(client, db, admin, owner, monkeypatch):
+    from app.services import usb_firmware
+
+    seed_models(db)
+    monkeypatch.setattr(usb_firmware, 'require_builder', lambda: None)
+    monkeypatch.setattr(usb_firmware, 'build_package', lambda key, serial, header, **kwargs: {
+        'serial_number': serial, 'model_key': key, 'firmware_profile': 'lily_v2', 'segments': [],
+    })
+    status_url = f"{USB}/factory/{BOARD['mac']}"
+    payload = {**BOARD, 'mode': 'blank', 'model_key': 'lily_v2', 'replace_flash': True}
+    assert client.get(status_url, headers=owner[1]).status_code == 403
+    assert client.get(status_url, headers=admin).json() == {'status': 'available'}
+    assert client.post(f'{USB}/package', json={**payload, 'resume': True}, headers=admin).status_code == 422
+    staged = client.post(f'{USB}/package', json=payload, headers=admin)
+    assert staged.status_code == 200, staged.text
+    package = staged.json()
+    assert package['replace_flash'] is True
+    lookup = client.get(status_url, headers=admin).json()
+    assert (lookup['status'], lookup['model_key'], lookup['replace_flash']) == ('prepared', 'lily_v2', True)
+    assert 'completion_token' not in lookup
+    resumed = client.post(f'{USB}/package', json={**payload, 'resume': True, 'replace_flash': False}, headers=admin)
+    assert resumed.json() == package
+    completion = {'serial_number': package['serial_number'], 'mac': BOARD['mac'], 'mode': 'blank',
+                  'completion_token': package['completion_token']}
+    assert client.post(f'{USB}/complete', json=completion, headers=admin).status_code == 200
+    assert client.get(status_url, headers=admin).json() == {'status': 'blocked'}
+    assert client.post(f'{USB}/package', json=payload, headers=admin).status_code == 409

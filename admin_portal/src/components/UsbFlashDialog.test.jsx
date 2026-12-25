@@ -7,13 +7,13 @@ import { api } from "../services/api";
 import * as usb from "../services/usbFlash";
 
 vi.mock("../services/api", () => ({ api: {
-  usbFlashModels: vi.fn(), usbFlashDevice: vi.fn(), usbFlashRecovery: vi.fn(), usbFlashPackage: vi.fn(),
+  usbFlashModels: vi.fn(), usbFlashDevice: vi.fn(), usbFlashFactoryStatus: vi.fn(), usbFlashRecovery: vi.fn(), usbFlashPackage: vi.fn(),
   usbFlashReset: vi.fn(), usbFlashComplete: vi.fn(),
 } }));
 vi.mock("../services/usbFlash", async (importOriginal) => ({
   ...await importOriginal(),
   closeBoard: vi.fn(), connectBoard: vi.fn(), factoryImageMatches: vi.fn(), validatePackage: vi.fn(),
-  verifyBoot: vi.fn(), verifyResume: vi.fn(), writeFirmware: vi.fn(),
+  verifyBoot: vi.fn(), verifyResume: vi.fn(), requireReplaceableFlash: vi.fn(), eraseFactoryFlash: vi.fn(), writeFirmware: vi.fn(),
 }));
 
 const serial_number = "LILY-A1B2C3D4E5F60708";
@@ -190,6 +190,69 @@ describe("Add device over COM", () => {
     await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
     expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "blank" });
     expect(usb.verifyBoot.mock.invocationCallOrder[0]).toBeLessThan(api.usbFlashComplete.mock.invocationCallOrder[0]);
+  });
+
+  it("requires confirmation and a validated factory package before erasing an unregistered board", async () => {
+    usb.connectBoard.mockResolvedValue({ board: { ...hardware, kind: "unknown" } });
+    api.usbFlashFactoryStatus.mockResolvedValue({ status: "available" });
+    api.usbFlashPackage.mockResolvedValue({ serial_number, completion_token: "staged-token", replace_flash: true });
+    render(<UsbFlashDialog factoryOnly allowFactory onClose={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText("Lily model"), { target: { value: model.key } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect COM port" }));
+    const install = await screen.findByRole("button", { name: "Erase and install Lily" });
+    expect(install.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /confirm Lily can erase/ }));
+    fireEvent.click(install);
+    await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, mode: "blank", model_key: model.key, replace_flash: true });
+    expect(usb.requireReplaceableFlash).toHaveBeenCalledBefore(api.usbFlashPackage);
+    expect(usb.validatePackage).toHaveBeenCalledBefore(usb.eraseFactoryFlash);
+    expect(usb.eraseFactoryFlash).toHaveBeenCalledBefore(usb.writeFirmware);
+  });
+
+  it("never erases when a prepared replacement cannot communicate with the board", async () => {
+    usb.connectBoard.mockResolvedValue({ board: { ...hardware, kind: "unknown" } });
+    api.usbFlashFactoryStatus.mockResolvedValue({ status: "prepared", model_key: model.key,
+      factory_pending: true, replace_flash: true });
+    api.usbFlashPackage.mockResolvedValue({ serial_number, completion_token: "staged-token", replace_flash: true });
+    usb.verifyResume.mockRejectedValue(new Error("Serial connection lost."));
+    render(<UsbFlashDialog factoryOnly allowFactory onClose={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText("Lily model"), { target: { value: model.key } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect COM port" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /confirm Lily can erase/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Resume configuration push" }));
+    await screen.findByText("Serial connection lost.");
+    expect(usb.eraseFactoryFlash).not.toHaveBeenCalled();
+    expect(usb.writeFirmware).not.toHaveBeenCalled();
+  });
+
+  it("can resume a staged erase after it was interrupted before the old contents were erased", async () => {
+    usb.connectBoard.mockResolvedValue({ board: { ...hardware, kind: "unknown" } });
+    api.usbFlashFactoryStatus.mockResolvedValue({ status: "prepared", model_key: model.key,
+      factory_pending: true, replace_flash: true });
+    api.usbFlashPackage.mockResolvedValue({ serial_number, completion_token: "staged-token", replace_flash: true });
+    usb.verifyResume.mockRejectedValue(new usb.FactoryResumeConflict("Old contents remain."));
+    render(<UsbFlashDialog factoryOnly allowFactory onClose={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText("Lily model"), { target: { value: model.key } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect COM port" }));
+    const resume = await screen.findByRole("button", { name: "Resume configuration push" });
+    expect(resume.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /confirm Lily can erase/ }));
+    fireEvent.click(resume);
+    await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
+    expect(api.usbFlashPackage).toHaveBeenCalledWith({ ...hardware, model_key: model.key, mode: "blank", resume: true });
+    expect(usb.requireReplaceableFlash).toHaveBeenCalledBefore(usb.eraseFactoryFlash);
+    expect(usb.eraseFactoryFlash).toHaveBeenCalledBefore(usb.writeFirmware);
+  });
+
+  it("does not offer an erase or resume for a registered board with unrecognized flash", async () => {
+    usb.connectBoard.mockResolvedValue({ board: { ...hardware, kind: "unknown" } });
+    api.usbFlashFactoryStatus.mockResolvedValue({ status: "blocked" });
+    render(<UsbFlashDialog factoryOnly allowFactory onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect COM port" }));
+    await screen.findByText(/Factory erase is unavailable/);
+    expect(screen.queryByRole("button", { name: /erase and install|resume configuration/i })).toBeNull();
+    expect(api.usbFlashPackage).not.toHaveBeenCalled();
   });
 
   it("shows an existing board but blocks factory provisioning for it", async () => {
