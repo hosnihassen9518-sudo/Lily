@@ -117,7 +117,7 @@ async function detectBoard(loader) {
   if (!entry) {
     const reason = flash_size
       ? "Lily has no firmware profile for this chip and flash size."
-      : "Lily could not verify the flash size.";
+      : "Lily could not verify the flash size. Disconnect, put the board in USB bootloader mode, and try again.";
     return { ...details, kind: "unsupported", reason };
   }
   const [board_type] = entry;
@@ -189,10 +189,17 @@ export async function connectBoard(progress) {
       if (!(error instanceof UnexpectedChipIdError) && !(error instanceof UnexpectedChipMagicError)) throw error;
       return { ...session, board: { chip: "Unrecognized ESP chip", kind: "unsupported", reason: error.message } };
     }
+    const supportedChip = Object.values(USB_BOARDS).some((target) => target.chip === loader.chip.CHIP_NAME);
+    if (!loader.secureDownloadMode && supportedChip) {
+      // The ROM loader may leave the SPI flash uninitialized. The stub prepares
+      // it before we read the JEDEC ID and check the actual capacity.
+      progress("Initializing the flash reader…");
+      await loader.chip.postConnect?.(loader);
+      await loader.runStub();
+      if (!loader.IS_STUB) throw new Error("Lily could not start the flash reader for this board.");
+    }
     const detected = await detectBoard(loader);
     if (detected.kind === "unsupported") return { ...session, board: detected };
-    await loader.chip.postConnect?.(loader);
-    await loader.runStub();
     if (loader.romBaudrate !== loader.baudrate) await loader.changeBaud();
     return { ...session, board: await probeBoard(loader, progress, detected) };
   } catch (error) {

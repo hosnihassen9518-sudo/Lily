@@ -1,6 +1,19 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
-import { closeBoard, findIdentity, probeBoard, validatePackage, verifyBoot, verifyResume, writeFirmware } from "./usbFlash";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ESPLoader } from "esptool-js";
+import { closeBoard, connectBoard, findIdentity, probeBoard, validatePackage, verifyBoot, verifyResume, writeFirmware } from "./usbFlash";
+
+vi.mock("esptool-js", () => ({
+  ESPLoader: vi.fn(),
+  Transport: class {},
+  UnexpectedChipIdError: class extends Error {},
+  UnexpectedChipMagicError: class extends Error {},
+}));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
 
 const flashSize = 16 * 1024 * 1024;
 const serial = "LILY-A1B2C3D4E5F60708";
@@ -60,6 +73,46 @@ describe("USB flash guards", () => {
     } });
     expect(calls).toEqual([["dtr", false], ["rts", true], ["rts", false], ["disconnect"]]);
   });
+  it.each([
+    [4, "blank"],
+    [8, "unsupported"],
+  ])("initializes C6 flash before measuring %i MiB", async (capacityMiB, kind) => {
+    const port = {};
+    const requestPort = vi.fn(async () => port);
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("navigator", { serial: { requestPort } });
+
+    const loader = loaderFor(erased(capacityMiB * 1024 * 1024));
+    loader.chip.CHIP_NAME = "ESP32-C6";
+    loader.detectChip = vi.fn(async () => {});
+    loader.runStub = vi.fn(async () => { loader.IS_STUB = true; });
+    loader.detectFlashSize = vi.fn(async () => loader.IS_STUB ? `${capacityMiB}MB` : undefined);
+    loader.romBaudrate = loader.baudrate = 115200;
+    ESPLoader.mockImplementation(function () { return loader; });
+
+    const session = await connectBoard(() => {});
+    expect(session.board).toMatchObject({ chip: "ESP32-C6", flash_size: capacityMiB * 1024 * 1024, kind });
+    expect(loader.runStub).toHaveBeenCalledBefore(loader.detectFlashSize);
+  });
+
+  it("leaves secure download mode untouched", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("navigator", { serial: { requestPort: async () => ({}) } });
+    const loader = {
+      chip: { CHIP_NAME: "ESP32-C6" },
+      secureDownloadMode: true,
+      detectChip: vi.fn(async () => {}),
+      detectFlashSize: vi.fn(),
+      runStub: vi.fn(),
+    };
+    ESPLoader.mockImplementation(function () { return loader; });
+
+    const session = await connectBoard(() => {});
+    expect(session.board).toMatchObject({ kind: "unsupported", reason: expect.stringContaining("Secure download mode") });
+    expect(loader.runStub).not.toHaveBeenCalled();
+    expect(loader.detectFlashSize).not.toHaveBeenCalled();
+  });
+
   it("recognizes a unique compiled serial and rejects ambiguous app identity", () => {
     expect(findIdentity(appImage())).toBe(serial);
     expect(findIdentity(encoder.encode(`${serial}\0LILY-1111111111111111\0`))).toBeNull();
