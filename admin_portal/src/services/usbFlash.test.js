@@ -95,6 +95,49 @@ describe("USB flash guards", () => {
     expect(loader.runStub).toHaveBeenCalledBefore(loader.detectFlashSize);
   });
 
+  it("reconnects once after a serial timeout during the C6 flash probe", async () => {
+    const port = {};
+    const requestPort = vi.fn(async () => port);
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("navigator", { serial: { requestPort } });
+    const loader = loaderFor(erased(4 * 1024 * 1024));
+    loader.chip.CHIP_NAME = "ESP32-C6";
+    loader.detectChip = vi.fn(async () => {});
+    loader.runStub = vi.fn(async () => { loader.IS_STUB = true; });
+    loader.detectFlashSize = vi.fn(async () => "4MB");
+    loader.changeBaud = vi.fn();
+    const flashMd5sum = loader.flashMd5sum;
+    loader.flashMd5sum = vi.fn(flashMd5sum).mockRejectedValueOnce(
+      new Error("Serial data stream stopped: Possible serial noise or corruption."),
+    );
+    ESPLoader.mockImplementation(function () { return loader; });
+
+    await expect(connectBoard(() => {})).resolves.toMatchObject({ board: { kind: "blank", chip: "ESP32-C6" } });
+    expect(requestPort).toHaveBeenCalledTimes(1);
+    expect(loader.detectChip).toHaveBeenCalledTimes(2);
+    expect(loader.changeBaud).not.toHaveBeenCalled();
+    expect(ESPLoader).toHaveBeenLastCalledWith(expect.objectContaining({
+      baudrate: 115200, serialOptions: { bufferSize: 65536 },
+    }));
+  });
+
+  it("reports the failing phase after a repeated serial interruption", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("navigator", { serial: { requestPort: async () => ({}) } });
+    const loader = {
+      chip: { CHIP_NAME: "ESP32-C6" },
+      detectChip: vi.fn(async () => {}),
+      runStub: vi.fn(async () => { loader.IS_STUB = true; }),
+      detectFlashSize: vi.fn().mockRejectedValue(new Error("Serial data stream stopped: Possible serial noise or corruption.")),
+      flashMd5sum: vi.fn(),
+    };
+    ESPLoader.mockImplementation(function () { return loader; });
+
+    await expect(connectBoard(() => {})).rejects.toThrow("The USB connection was interrupted while identifying the flash.");
+    expect(loader.detectChip).toHaveBeenCalledTimes(2);
+    expect(loader.flashMd5sum).not.toHaveBeenCalled();
+  });
+
   it("leaves secure download mode untouched", async () => {
     vi.stubGlobal("isSecureContext", true);
     vi.stubGlobal("navigator", { serial: { requestPort: async () => ({}) } });

@@ -105,12 +105,26 @@ async function appIdentity(loader, app, target) {
   return identities.size === 1 ? identities.values().next().value : null;
 }
 
+function isSerialInterruption(error) {
+  return ["NetworkError", "TimeoutError", "BufferOverrunError", "FramingError", "BreakError", "ParityError"].includes(error?.name)
+    || /Serial data stream stopped|No serial data received|Possible serial noise|Invalid SLIP escape|^Corrupt data|^Digest mismatch|^Expected 16-byte readFlash digest|^Failed to connect with the device/.test(error?.message ?? "");
+}
+
+async function readBoardInfo(read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (isSerialInterruption(error)) throw error;
+    return null;
+  }
+}
+
 async function detectBoard(loader) {
   const chip = loader.chip.CHIP_NAME;
   if (loader.secureDownloadMode) {
     return { chip, kind: "unsupported", reason: "Secure download mode prevents Lily from checking this board’s flash." };
   }
-  const detectedSize = await loader.detectFlashSize().catch(() => null);
+  const detectedSize = await readBoardInfo(() => loader.detectFlashSize());
   const flash_size = detectedSize ? loader.flashSizeBytes(detectedSize) : 0;
   const details = { chip, flash_size };
   const entry = Object.entries(USB_BOARDS).find(([, target]) => chip === target.chip && flash_size === target.flashSize);
@@ -125,7 +139,7 @@ async function detectBoard(loader) {
     .some((feature) => feature.startsWith("Embedded PSRAM 8MB"))) {
     return { ...details, kind: "unsupported", reason: "Lily’s ESP32-S3 profile requires 8 MiB of embedded PSRAM." };
   }
-  const mac = (await loader.chip.readMac(loader).catch(() => ""))?.toLowerCase() ?? "";
+  const mac = (await readBoardInfo(() => loader.chip.readMac(loader)))?.toLowerCase() ?? "";
   if (!/^(?:[\da-f]{2}:){5}[\da-f]{2}$/.test(mac)) {
     return { ...details, kind: "unsupported", reason: "Lily could not verify the board’s USB identity." };
   }
@@ -176,40 +190,61 @@ export async function connectBoard(progress) {
   }
   if (!navigator.serial) throw new Error("Open the portal in desktop Chrome or Edge to access USB.");
   const port = await navigator.serial.requestPort();
-  progress("Connecting to ESP32 bootloader…");
   const { ESPLoader, Transport, UnexpectedChipIdError, UnexpectedChipMagicError } = await import("esptool-js");
-  const transport = new Transport(port);
   const terminal = { clean() {}, write() {}, writeLine() {} };
-  const loader = new ESPLoader({ transport, terminal, baudrate: 460800 });
-  const session = { port, loader, transport };
-  try {
+
+  for (const retry of [false, true]) {
+    const transport = new Transport(port);
+    const loader = new ESPLoader({ transport, terminal, baudrate: 115200, serialOptions: { bufferSize: 64 * 1024 } });
+    const session = { port, loader, transport };
+    let phase = "connecting to the bootloader";
     try {
-      await loader.detectChip();
+      progress(retry ? "Reconnecting at 115200 baud…" : "Connecting to ESP32 bootloader…");
+      try {
+        await loader.detectChip();
+      } catch (error) {
+        if (!(error instanceof UnexpectedChipIdError) && !(error instanceof UnexpectedChipMagicError)) throw error;
+        return { ...session, board: { chip: "Unrecognized ESP chip", kind: "unsupported", reason: error.message } };
+      }
+      const supportedChip = Object.values(USB_BOARDS).some((target) => target.chip === loader.chip.CHIP_NAME);
+      if (!loader.secureDownloadMode && supportedChip) {
+        phase = "starting the flash reader";
+        progress("Initializing the flash reader…");
+        // The ROM loader may leave the SPI flash uninitialized.
+        await loader.chip.postConnect?.(loader);
+        await loader.runStub();
+        if (!loader.IS_STUB) throw new Error("Lily could not start the flash reader for this board.");
+      }
+      phase = "identifying the flash";
+      const detected = await detectBoard(loader);
+      if (detected.kind === "unsupported") return { ...session, board: detected };
+      if (!retry && !USB_BOARDS[detected.board_type].xiao && !loader.usesUsbJtagSerial() && !await loader.usesUsbOtg()) {
+        phase = "changing the serial speed";
+        loader.baudrate = 460800;
+        await loader.changeBaud();
+      }
+      phase = "checking the flash contents";
+      return { ...session, board: await probeBoard(loader, progress, detected) };
     } catch (error) {
-      if (!(error instanceof UnexpectedChipIdError) && !(error instanceof UnexpectedChipMagicError)) throw error;
-      return { ...session, board: { chip: "Unrecognized ESP chip", kind: "unsupported", reason: error.message } };
+      if (!isSerialInterruption(error)) {
+        await closeBoard(session).catch(() => {});
+        throw error;
+      }
+      if (retry) {
+        await closeBoard(session).catch(() => {});
+        throw new Error(
+          `The USB connection was interrupted while ${phase}. ` +
+          "Reconnect with a USB data cable. On a board with BOOT and RESET, hold BOOT, tap RESET, release BOOT, and select the serial port again.",
+          { cause: error },
+        );
+      }
+      if (port.readable || port.writable) await transport.disconnect().catch(() => {});
     }
-    const supportedChip = Object.values(USB_BOARDS).some((target) => target.chip === loader.chip.CHIP_NAME);
-    if (!loader.secureDownloadMode && supportedChip) {
-      // The ROM loader may leave the SPI flash uninitialized. The stub prepares
-      // it before we read the JEDEC ID and check the actual capacity.
-      progress("Initializing the flash reader…");
-      await loader.chip.postConnect?.(loader);
-      await loader.runStub();
-      if (!loader.IS_STUB) throw new Error("Lily could not start the flash reader for this board.");
-    }
-    const detected = await detectBoard(loader);
-    if (detected.kind === "unsupported") return { ...session, board: detected };
-    if (loader.romBaudrate !== loader.baudrate) await loader.changeBaud();
-    return { ...session, board: await probeBoard(loader, progress, detected) };
-  } catch (error) {
-    await closeBoard(session).catch(() => {});
-    throw error;
   }
 }
 
 export async function closeBoard(session) {
-  if (!session?.port.readable) return;
+  if (!session || (!session.port.readable && !session.port.writable)) return;
   try {
     await resetBoard(session.transport);
   } finally {
