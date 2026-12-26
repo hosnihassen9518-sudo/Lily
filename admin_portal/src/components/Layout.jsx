@@ -29,6 +29,21 @@ const items = [
 
 export default function Layout() {
   const { user, logout, can } = useAuth();
+  const [logoutPending, setLogoutPending] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+
+  async function signOut() {
+    setLogoutPending(true);
+    setLogoutError("");
+    try {
+      await logout();
+    } catch (error) {
+      setLogoutError(error.message || "Sign out failed. Try again.");
+    } finally {
+      setLogoutPending(false);
+    }
+  }
+
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
@@ -99,7 +114,8 @@ export default function Layout() {
             </div>
           </div>
 
-          <button className="logout-button" onClick={logout}>
+          {logoutError && <p className="logout-error" role="alert">{logoutError}</p>}
+          <button className="logout-button" onClick={signOut} disabled={logoutPending}>
             <LogOut size={18} />
             Sign out
           </button>

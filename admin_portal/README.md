@@ -125,6 +125,19 @@ server build stages, and USB write and verification progress. If a step
 fails, use **Copy log** before closing the dialog. Server build diagnostics
 can include the failing stage, PlatformIO exit code, and source locations.
 
+### Platform audit history
+
+**Settings → Audit** shows recorded platform requests, sign-ins, sign-outs,
+and verified USB flashes in one table. Apply filters for the affected object,
+object type, action type, username, time range, recorded values, description,
+or result. **Export CSV** downloads every matching record across all pages.
+Use the **USB flashes** category to see firmware deployments.
+
+Changes to tracked records show approved fields from before and after the
+operation. Passwords, tokens, secret configuration, and raw request payloads
+are excluded. Reads, rejected requests, and older events may have no recorded
+values. Portal sign-out revokes the active server session.
+
 ### USB flashing on a LAN over HTTP
 
 **Settings → General → USB flashing** allows HTTP by default. Turn it off

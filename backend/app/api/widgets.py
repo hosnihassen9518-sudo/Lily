@@ -14,6 +14,7 @@ from app.models.device import Device
 from app.models.device_lifecycle import MobileSession
 from app.models.device_provisioning import WidgetCredential
 from app.services.mobile_sessions import utc
+from app.services.access_audit import audit_command
 from app.api.devices import serialize_device
 from app.api.device_operations import locked_device, device_generation, require_mutable
 from app.services.mqtt_service import mqtt_service
@@ -105,8 +106,10 @@ def widget_user(
     )
     request.state.access = context
     request.state.access_db = db
-    request.state.audit_actor_id = user.id
-    request.state.audit_bind = db.get_bind()
+    from app.services.audit_capture import active_audit
+    journal = active_audit.get()
+    if journal is not None:
+        journal.identify(db, user)
     enforce_policy(request, context)
     from app.services.rate_limits import session_limit
 
@@ -187,9 +190,11 @@ def widget_power(
     delivered = mqtt_service.publish_command(
         device.serial_number, command, generation=device_generation(db, device)
     )
+    audit_command(db, user.id, device, 'Set widget power', delivered,
+                  before={'enabled': item['enabled']}, requested={'enabled': payload.enabled})
+    db.commit()
     if not delivered:
         raise HTTPException(503, "Broker unavailable. Command was not sent.")
-    db.commit()
     return {
         "mqtt_published": True,
         "snapshot": snapshot(db, user),

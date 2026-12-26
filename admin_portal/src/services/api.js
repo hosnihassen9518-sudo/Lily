@@ -63,6 +63,9 @@ export const api = {
     }),
 
   me: () => request("/auth/me"),
+  logout: () => request("/auth/logout", { method: "POST" }),
+  auditEvents: (params, signal) => request(`/access/audit?${params}`, { signal }),
+  exportAudit: (params) => request(`/access/audit/export.csv?${params}`),
 
   dashboard: () => request("/admin/dashboard"),
   homes: () => request("/admin/homes"),

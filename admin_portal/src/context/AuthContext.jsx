@@ -54,7 +54,8 @@ export function AuthProvider({ children }) {
     return me;
   }
 
-  function logout() {
+  async function logout() {
+    await api.logout();
     localStorage.removeItem("lily_admin_token");
     setUser(null);
   }

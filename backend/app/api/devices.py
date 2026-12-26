@@ -46,6 +46,8 @@ from app.services.device_features import (
     light_payload,
 )
 
+from app.services.access_audit import audit_command
+
 router = APIRouter(prefix="/devices", tags=["devices"])
 from app.api.device_operations import locked_device, current_identity
 
@@ -470,6 +472,9 @@ def audio_catalog(device_id: int, payload: CatalogAudioCommand,
         'title': track.title, 'mode': payload.mode,
     }}
     delivered = mqtt_service.publish_command(device.serial_number, command, generation=generation)
+    audit_command(db, user.id, device, 'Play catalog audio', delivered,
+                  requested={'track_id': track.id, 'mode': payload.mode})
+    db.commit()
     return {'ok': True, 'mqtt_published': delivered}
 
 
@@ -499,6 +504,8 @@ def audio_play(
         generation=device_generation(db, device),
     )
 
+    audit_command(db, user.id, device, 'Play audio', delivered,
+                  before={'audio_playing': device.audio_playing}, requested={'audio_playing': True})
     db.commit()
     return {"ok": True, "mqtt_published": delivered}
 
@@ -529,6 +536,8 @@ def audio_stop(
         generation=device_generation(db, device),
     )
 
+    audit_command(db, user.id, device, 'Stop audio', delivered,
+                  before={'audio_playing': device.audio_playing}, requested={'audio_playing': False})
     db.commit()
     return {"ok": True, "mqtt_published": delivered}
 

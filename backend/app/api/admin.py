@@ -458,11 +458,21 @@ def usb_program_matches(package, payload, model):
         raise HTTPException(409, 'Use the program and revision saved for this pending flash.')
 
 
+def installed_usb_program(db, device):
+    from app.models.access_control import AuditEvent
+    from app.services.access_audit import USB_FLASH_ACTIONS
+
+    latest = db.scalar(select(AuditEvent).where(
+        AuditEvent.target == str(device.id), AuditEvent.result == 'success',
+        AuditEvent.action.in_(USB_FLASH_ACTIONS),
+        AuditEvent.details['serial_number'].as_string() == device.serial_number,
+    ).order_by(AuditEvent.id.desc()).limit(1))
+    return latest.details if latest else None
+
+
 @router.get('/usb-flash/devices/{serial_number}', dependencies=[Depends(require_usb_transport)])
 def usb_flash_device(serial_number: str, mac: str = Query(...), actor: User = Depends(get_current_user),
                      db: Session = Depends(get_db)):
-    from app.models.access_control import AuditEvent
-    from app.services.access_audit import USB_FLASH_ACTIONS
     from app.services.device_features import associated_model
     from app.services.usb_firmware import open_package
 
@@ -478,14 +488,9 @@ def usb_flash_device(serial_number: str, mac: str = Query(...), actor: User = De
     staged = open_package(board.board_mac, binding.pending_package) if (
         binding and binding.pending_mode == 'blank' and binding.pending_package
     ) else None
-    installed = db.scalar(select(AuditEvent).where(
-        AuditEvent.target == str(device.id), AuditEvent.result == 'success',
-        AuditEvent.action.in_(USB_FLASH_ACTIONS),
-        AuditEvent.details['serial_number'].as_string() == device.serial_number,
-    ).order_by(AuditEvent.id.desc()).limit(1))
     return {'serial_number': device.serial_number, 'model_key': model.key if model else None,
             'firmware_version': device.firmware_version,
-            'installed': installed.details if installed else None,
+            'installed': installed_usb_program(db, device),
             'firmware_profile': staged.get('firmware_profile') if staged else program.profile if program else None,
             'name': model.name if model else device.model, 'owned': device.owner_id is not None,
             'firmware_target': model.firmware_target if model else None,
@@ -782,15 +787,20 @@ def usb_flash_complete(payload: UsbComplete, actor: User = Depends(get_current_u
     binding.pending_package = None
     binding.pending_mode = None
     binding.completed_token_hash = token_hash
+    board_mac = ':'.join(payload.board_mac[i:i + 2] for i in range(0, 12, 2))
+    program_fields = ('program_key', 'program_name', 'program_revision', 'firmware_profile')
+    previous = installed_usb_program(db, device)
+    current = {key: package.get(key) for key in program_fields}
     audit(db, actor.id, 'inventory.usb_flash.' + payload.mode, device.id, details={
-        'board_mac': ':'.join(payload.board_mac[i:i + 2] for i in range(0, 12, 2)),
+        **current,
+        'board_mac': board_mac,
         'board_type': package.get('board_type', 'esp32_s3'),
         'serial_number': device.serial_number,
-        'program_key': package.get('program_key'),
-        'program_name': package.get('program_name'),
-        'program_revision': package.get('program_revision'),
-        'firmware_profile': package.get('firmware_profile'),
         'erase_flash': bool(package.get('replace_flash')),
+        'object_type': 'USB board',
+        'action_type': 'Flash',
+        'before': {key: previous.get(key) for key in program_fields} if previous else None,
+        'after': current,
     })
     db.commit()
     return {'status': 'completed'}

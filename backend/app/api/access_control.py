@@ -1,7 +1,6 @@
-from typing import Literal
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
-from sqlalchemy import select, delete, update
+from sqlalchemy import select, delete, update, func
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.api.deps import get_current_user, require_permission
@@ -39,7 +38,8 @@ from app.services.rbac import (
     revoke_principal_sessions,
     effective_permissions,
 )
-from app.services.access_audit import USB_FLASH_ACTIONS, audit
+from app.services.access_audit import audit
+from app.services.audit_query import AuditFilters, audit_csv, audit_query, audit_row
 from app.services.api_credentials import (
     create_credential,
     exchange_credential,
@@ -499,27 +499,39 @@ def revoke_session(
 
 @router.get("/audit")
 def audit_events(
+    filters: AuditFilters = Depends(),
     limit: int = Query(100, ge=1, le=500),
-    category: Literal["usb"] | None = None,
+    before_id: int | None = Query(None, ge=1),
     user: User = Depends(require_permission("audit.read")),
     db: Session = Depends(get_db),
 ):
-    events = select(AuditEvent, User.email).outerjoin(User, User.id == AuditEvent.actor_id)
-    if category == "usb":
-        events = events.where(AuditEvent.action.in_(USB_FLASH_ACTIONS))
-    return [
-        {
-            "id": r.id,
-            "actor_id": r.actor_id,
-            "actor_email": email,
-            "action": r.action,
-            "target": r.target,
-            "result": r.result,
-            "created_at": r.created_at.replace(tzinfo=timezone.utc) if r.created_at.tzinfo is None else r.created_at,
-            "details": r.details if r.action in USB_FLASH_ACTIONS else {},
-        }
-        for r, email in db.execute(events.order_by(AuditEvent.id.desc()).limit(limit))
-    ]
+    statement = audit_query(filters)
+    if before_id is not None:
+        statement = statement.where(AuditEvent.id < before_id)
+    return [audit_row(row) for row in db.execute(statement.limit(limit))]
+
+
+@router.get("/audit/export.csv")
+def export_audit(
+    filters: AuditFilters = Depends(),
+    user: User = Depends(require_permission("audit.read")),
+    db: Session = Depends(get_db),
+):
+    from fastapi.responses import StreamingResponse
+
+    latest = db.scalar(select(func.max(AuditEvent.id))) or 0
+    statement = audit_query(filters).where(AuditEvent.id <= latest)
+    bind = db.get_bind()
+
+    def generate():
+        with Session(bind) as journal:
+            with journal.execute(statement.execution_options(yield_per=250)) as rows:
+                yield from audit_csv(rows)
+
+    return StreamingResponse(
+        generate(), media_type='text/csv',
+        headers={'Content-Disposition': 'attachment; filename="lily-audit.csv"'},
+    )
 
 
 @auth_router.post("/api/exchange")

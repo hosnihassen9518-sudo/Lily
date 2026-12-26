@@ -110,6 +110,7 @@ POLICIES = {
         "register": "public",
         "login": "public",
         "me": "authenticated",
+        "logout": "authenticated",
     },
     "access_control": {
         "catalog": "authenticated",
@@ -137,6 +138,7 @@ POLICIES = {
         "revoke_all": "authenticated",
         "revoke_session": "authenticated",
         "audit_events": "audit.read",
+        "export_audit": "audit.read",
         "exchange": "public",
     },
     "main": {"root": "public", "health": "public"},
