@@ -749,12 +749,13 @@ fieldset.firmware-form-section {
   vertical-align: top;
 }
 
-.products-table { min-width: 760px; }
+.products-table { min-width: 930px; }
 .types-table { min-width: 520px; }
 .firmware-table { min-width: 620px; }
 .devices-table { min-width: 1080px; }
 
 .product-actions-column { width: 312px; }
+.product-print-column { width: 145px; }
 .firmware-actions-column { width: 116px; }
 .revision-column { width: 80px; }
 .device-actions-column { width: 364px; }
@@ -774,6 +775,37 @@ fieldset.firmware-form-section {
 .product-row-actions button,
 .device-row-actions .secondary-button {
   width: 100%;
+}
+
+.print-design-dialog { padding: 20px; }
+.print-design-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 16px;
+}
+.print-design-stage,
+.print-design-photo {
+  width: 100%;
+  height: 280px;
+  border: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.print-design-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.print-design-stage p { position: relative; padding: 16px; text-align: center; }
+.print-design-canvas { position: absolute; inset: 0; }
+.print-design-stage canvas { display: block; width: 100%; height: 100%; }
+.print-design-photo { object-fit: contain; }
+.print-design-controls, .print-design-download, .print-design-form { margin-top: 12px; }
+.print-design-download { display: inline-flex; align-items: center; }
+@media (max-width: 620px) {
+  .print-design-preview { grid-template-columns: minmax(0, 1fr); }
 }
 
 .device-row-actions {

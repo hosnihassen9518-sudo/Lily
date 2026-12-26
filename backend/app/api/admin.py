@@ -28,6 +28,7 @@ from app.services.firmware_programs import (
     MAX_ARCHIVE_BYTES, PROFILES, bundled_source, program_for, serialize_profile, serialize_program,
     validate_archive, validate_variables,
 )
+from app.services.print_design import read_photo, read_stl
 
 
 class ModelCreate(BaseModel):
@@ -68,6 +69,7 @@ def serialize_model(db, model):
                 "firmware_program_key",
                 "theme_key",
                 "image_key",
+                "print_design_filename",
             )
         },
         "capabilities": model_capabilities(db, model),
@@ -210,6 +212,47 @@ def device_models(device_type_id: int | None = None, db: Session = Depends(get_d
     if device_type_id is not None:
         query = query.where(DeviceModel.device_type_id == device_type_id)
     return [serialize_model(db, m) for m in db.scalars(query)]
+
+
+@router.put("/device-models/{key}/print-design")
+def save_print_design(
+    key: str,
+    stl: UploadFile | None = File(default=None),
+    image: UploadFile | None = File(default=None),
+    db: Session = Depends(get_db),
+):
+    if stl is None and image is None:
+        raise HTTPException(422, "Choose an STL file or a product image.")
+    design = read_stl(stl) if stl is not None else None
+    photo = read_photo(image) if image is not None else None
+    model = db.scalar(select(DeviceModel).where(DeviceModel.key == key).with_for_update())
+    if model is None:
+        raise HTTPException(404, "Model not found")
+    if model.print_design_filename is None and (design is None or photo is None):
+        raise HTTPException(422, "Attach both an STL file and a product image.")
+    if design is not None:
+        model.print_design_filename, model.print_design_stl = design
+    if photo is not None:
+        model.print_design_image = photo
+    db.commit()
+    return {"print_design_filename": model.print_design_filename}
+
+
+@router.get("/device-models/{key}/print-design/{asset}")
+def print_design_asset(
+    key: str, asset: Literal["stl", "image"], db: Session = Depends(get_db)
+):
+    contents = DeviceModel.print_design_stl if asset == "stl" else DeviceModel.print_design_image
+    row = db.execute(
+        select(DeviceModel.print_design_filename, contents).where(DeviceModel.key == key)
+    ).one_or_none()
+    if row is None or row[1] is None:
+        raise HTTPException(404, "Print design not found.")
+    filename, data = row
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    if asset == "stl":
+        headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return Response(data, media_type="model/stl" if asset == "stl" else "image/webp", headers=headers)
 
 
 @router.get("/device-features")

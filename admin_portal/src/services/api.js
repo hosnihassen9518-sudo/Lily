@@ -115,6 +115,15 @@ export const api = {
     return request(`/admin/firmware-programs/${encodeURIComponent(program.key)}`, { method: "PUT", body });
   },
   deviceModels: () => request("/admin/device-models"),
+  printDesignAsset: (key, asset, signal) =>
+    request(`/admin/device-models/${encodeURIComponent(key)}/print-design/${asset}`, { signal })
+      .then((response) => response.blob()),
+  savePrintDesign: (key, stl, image) => {
+    const body = new FormData();
+    if (stl) body.append("stl", stl);
+    if (image) body.append("image", image);
+    return request(`/admin/device-models/${encodeURIComponent(key)}/print-design`, { method: "PUT", body });
+  },
   deviceFeatures: () => request("/admin/device-features"),
   createDeviceModel: (payload) =>
     request("/admin/device-models", {

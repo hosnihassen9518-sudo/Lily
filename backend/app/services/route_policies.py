@@ -7,6 +7,8 @@ POLICIES = {
         "firmware_program_source": "firmware.publish",
         "publish_firmware_program": "firmware.publish",
         "device_models": "models.read",
+        "print_design_asset": "models.read",
+        "save_print_design": "models.change",
         "device_features": "models.read",
         "create_model": "models.create",
         "update_model": "models.change",

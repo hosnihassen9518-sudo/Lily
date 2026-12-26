@@ -2,6 +2,7 @@ import { useAuth } from "../context/AuthContext";
 import UsbFlashDialog from "../components/UsbFlashDialog";
 import Modal from "../components/Modal";
 import PermissionGate from "../components/PermissionGate";
+import PrintDesignDialog from "../components/PrintDesignDialog";
 import React, { useEffect, useState } from "react";
 import { api } from "../services/api";
 
@@ -17,6 +18,7 @@ export default function DeviceTypesPage() {
   const [features, setFeatures] = useState([]);
   const [programs, setPrograms] = useState([]);
   const [flash, setFlash] = useState(null);
+  const [printProduct, setPrintProduct] = useState(null);
   const canReadProducts = can("models.read");
   const canFlash = can("inventory.change") && can("inventory.export_secrets");
   const emptyModel = {
@@ -96,7 +98,7 @@ export default function DeviceTypesPage() {
     setError("");
     setNotice("");
     try {
-      const { key, firmware_target, ...fields } = model;
+      const { key, firmware_target, print_design_filename, ...fields } = model;
       const payload = {
         ...fields,
         device_type_id: Number(model.device_type_id),
@@ -170,7 +172,7 @@ export default function DeviceTypesPage() {
       <div className="page-heading">
         <div>
           <h1>Products</h1>
-          <p>Manage product models, assigned firmware, and mobile controls.</p>
+          <p>Manage product models, firmware, mobile controls, and 3D print designs.</p>
           </div><div className="access-actions">
             {canFlash && can("inventory.create") && <button className="secondary-button" onClick={() => setFlash({ factoryOnly: true })}>Add USB device</button>}
             {canFlash && <button className="secondary-button" onClick={() => setFlash({})}>Flash device over USB</button>}
@@ -367,13 +369,14 @@ export default function DeviceTypesPage() {
       {canReadProducts && <div className="panel" style={{ marginBottom: 20 }}>
         <div className="table-wrap">
           <table className="fixed-table products-table">
-            <colgroup><col /><col /><col /><col /><col className="product-actions-column" /></colgroup>
+            <colgroup><col /><col /><col /><col /><col className="product-print-column" /><col className="product-actions-column" /></colgroup>
             <thead>
               <tr>
                 <th>Model</th>
                 <th>Type</th>
                 <th>Hardware / firmware</th>
                 <th>Features</th>
+                <th>3D print design</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -393,6 +396,15 @@ export default function DeviceTypesPage() {
                     <div>{programs.find((program) => program.key === m.firmware_program_key)?.name ?? "No program assigned"}</div>
                   </td>
                   <td>{m.capabilities?.join(", ") || "No controls"}</td>
+                  <td>
+                    {(m.print_design_filename || can("models.change")) ? (
+                      <button type="button" className="secondary-button"
+                        aria-label={`${m.print_design_filename ? "View" : "Attach"} 3D print design for ${m.name}`}
+                        onClick={() => setPrintProduct(m)}>
+                        {m.print_design_filename ? "View design" : "Attach design"}
+                      </button>
+                    ) : "—"}
+                  </td>
                   <td>
                     <div className="product-row-actions">
                       <div>{canFlash && m.firmware_program_key && (
@@ -437,7 +449,7 @@ export default function DeviceTypesPage() {
               ))}
               {!models.length && (
                 <tr>
-                  <td colSpan="5" className="empty-row">
+                  <td colSpan="6" className="empty-row">
                     {ready ? "No device models." : "Loading models…"}
                   </td>
                 </tr>
@@ -446,6 +458,17 @@ export default function DeviceTypesPage() {
           </table>
         </div>
       </div>}
+      {printProduct && <PrintDesignDialog
+        product={printProduct}
+        editable={can("models.change")}
+        onClose={() => setPrintProduct(null)}
+        onSaved={(key, filename) => {
+          setModels((current) => current.map((item) =>
+            item.key === key ? { ...item, print_design_filename: filename } : item));
+          setPrintProduct(null);
+          setNotice("3D print design saved.");
+        }}
+      />}
       {flash && <UsbFlashDialog guided
         {...flash}
         allowFactory={can("inventory.create")}

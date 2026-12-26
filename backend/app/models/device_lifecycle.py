@@ -31,6 +31,9 @@ class DeviceModel(Base):
     capabilities: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     theme_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
     image_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    print_design_filename: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    print_design_stl: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True, nullable=True)
+    print_design_image: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True, nullable=True)
 
 class AppSetting(Base):
     __tablename__ = 'app_settings'
