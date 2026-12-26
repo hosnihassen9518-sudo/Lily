@@ -21,6 +21,16 @@ button, input, textarea {
 
 button { cursor: pointer; }
 
+select {
+  min-width: 0;
+  border: 1px solid #d1d5db;
+  border-radius: 9px;
+  padding: 9px 11px;
+  background: var(--surface, #fff);
+  color: var(--text, #111827);
+  font: inherit;
+}
+
 .app-shell {
   display: flex;
   min-height: 100vh;
@@ -797,16 +807,7 @@ fieldset.firmware-form-section {
 }
 
 .form-grid select,
-.audit-filter select {
-  min-width: 0;
-  width: 100%;
-  border: 1px solid #d1d5db;
-  border-radius: 9px;
-  padding: 9px 11px;
-  background: var(--surface, #fff);
-  color: var(--text, #111827);
-  font: inherit;
-}
+.audit-filter select { width: 100%; }
 
 .flash-wizard {
   --flash-ink: var(--primary, #111827);
