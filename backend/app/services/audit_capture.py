@@ -22,7 +22,7 @@ active_audit = ContextVar('lily_audit', default=None)
 OBJECTS = {
     'users': ('User', 'email first_name last_name is_active is_admin'),
     'devices': ('Device', 'serial_number name model hardware_version firmware_version lifecycle_status owner_id light_on brightness color_r color_g color_b audio_loaded audio_playing volume'),
-    'device_models': ('Product', 'name device_type_id hardware_version firmware_target firmware_program_key capabilities theme_key image_key'),
+    'device_models': ('Product', 'name device_type_id hardware_version firmware_target firmware_program_key capabilities theme_key image_key print_design_filename'),
     'device_types': ('Device type', 'key name description'),
     'device_type_capabilities': ('Device type capability', 'device_type_id capability'),
     'device_profiles': ('Device profile', 'device_type_id home_id room_id metadata_json'),
