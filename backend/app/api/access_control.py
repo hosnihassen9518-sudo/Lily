@@ -1,3 +1,4 @@
+from typing import Literal
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from sqlalchemy import select, delete, update
@@ -38,7 +39,7 @@ from app.services.rbac import (
     revoke_principal_sessions,
     effective_permissions,
 )
-from app.services.access_audit import audit
+from app.services.access_audit import USB_FLASH_ACTIONS, audit
 from app.services.api_credentials import (
     create_credential,
     exchange_credential,
@@ -499,21 +500,25 @@ def revoke_session(
 @router.get("/audit")
 def audit_events(
     limit: int = Query(100, ge=1, le=500),
+    category: Literal["usb"] | None = None,
     user: User = Depends(require_permission("audit.read")),
     db: Session = Depends(get_db),
 ):
+    events = select(AuditEvent, User.email).outerjoin(User, User.id == AuditEvent.actor_id)
+    if category == "usb":
+        events = events.where(AuditEvent.action.in_(USB_FLASH_ACTIONS))
     return [
         {
             "id": r.id,
             "actor_id": r.actor_id,
+            "actor_email": email,
             "action": r.action,
             "target": r.target,
             "result": r.result,
-            "created_at": r.created_at,
+            "created_at": r.created_at.replace(tzinfo=timezone.utc) if r.created_at.tzinfo is None else r.created_at,
+            "details": r.details if r.action in USB_FLASH_ACTIONS else {},
         }
-        for r in db.scalars(
-            select(AuditEvent).order_by(AuditEvent.id.desc()).limit(limit)
-        )
+        for r, email in db.execute(events.order_by(AuditEvent.id.desc()).limit(limit))
     ]
 
 

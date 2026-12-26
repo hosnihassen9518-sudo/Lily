@@ -85,21 +85,26 @@ For example, Bear and Rabbit can both select Light + Music while a gaming light
 selects RGB Light. Use a product's **Flash over USB** action for a blank or
 existing board. USB access requires desktop Chrome or Edge.
 
-### Detect a board
+### USB flashing workflow
 
-Open the USB dialog, connect the device and select its serial port. Lily
-shows the detected chip and flash size, plus its support status. Supported
-profiles are **ESP32-S3 N16R8 (16 MiB flash, 8 MiB embedded PSRAM)**,
-**Seeed Studio XIAO ESP32-C3 (4 MiB)**, and **Seeed Studio XIAO ESP32-C6
-(4 MiB)**. The chip and memory identify the compatible firmware profile.
-Different boards can report the same hardware, so use the wiring for the
-profile shown before flashing.
+Choose a firmware program before connecting a board. Search by program name,
+feature, firmware key, or source file. The program shows its required wiring
+and compatible boards. For new inventory, select a product of the matching
+type. The selection applies to this flash session.
 
-For a supported board, Lily builds the product's assigned program for the
-detected profile. Custom source ZIPs need to compile on that board. The
-firmware editor labels XIAO C3 and C6 pin settings separately. Both XIAO
-profiles default to pin D2 for the light output, which is GPIO4 on C3 and
-GPIO2 on C6.
+The portal detects the chip, flash size, MAC and flash contents. Supported
+profiles are **ESP32-S3 N16R8**, **Seeed Studio XIAO ESP32-C3**, **Seeed Studio
+XIAO ESP32-C6**, and **ESP32-C3 SuperMini**. Both C3 profiles report the same
+chip and flash size, so confirm the physical model before proceeding. The C3
+SuperMini build uses the same GPIO numbers as the XIAO C3 profile.
+
+Use **Deploy firmware** to keep an existing Lily's settings and partition layout.
+A permitted operator can reset a paired Lily, then deploy firmware or erase and
+replace it. Erasing registered firmware requires an unpaired inventory device,
+the detected board identity and confirmation from the operator. **Flash another
+board** keeps the chosen program for the next board. Verified flashes appear
+under **Settings → Audit → USB flashes**, with board type, MAC, firmware program
+and revision, actor and time.
 
 If detection fails on a XIAO, enter its USB bootloader and select the serial
 port again. On a board with BOOT and RESET buttons, hold **BOOT**, press and

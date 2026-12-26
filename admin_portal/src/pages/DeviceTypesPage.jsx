@@ -446,7 +446,7 @@ export default function DeviceTypesPage() {
           </table>
         </div>
       </div>}
-      {flash && <UsbFlashDialog
+      {flash && <UsbFlashDialog guided
         {...flash}
         allowFactory={can("inventory.create")}
         allowReset={can("devices.delete")}

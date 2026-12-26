@@ -350,8 +350,8 @@ class UsbBoard(BaseModel):
 
 
 class UsbPackageRequest(UsbBoard):
-    mode: Literal['blank', 'keep', 'reset']
-    board_type: Literal['esp32_s3', 'xiao_esp32_c3', 'xiao_esp32_c6'] = 'esp32_s3'
+    mode: Literal['blank', 'keep', 'reset', 'replace']
+    board_type: Literal['esp32_s3', 'xiao_esp32_c3', 'xiao_esp32_c6', 'esp32_c3_supermini'] = 'esp32_s3'
     chip: str = Field(max_length=80)
     flash_size: int
     model_key: str | None = Field(default=None, max_length=80)
@@ -359,10 +359,12 @@ class UsbPackageRequest(UsbBoard):
     resume: bool = False
     replace_flash: bool = False
     diagnostic_id: UUID | None = None
+    program_key: str | None = Field(default=None, max_length=80)
+    program_revision: int | None = Field(default=None, ge=1)
 
 
 class UsbComplete(UsbBoard):
-    mode: Literal['blank', 'keep', 'reset']
+    mode: Literal['blank', 'keep', 'reset', 'replace']
     completion_token: str = Field(pattern=r'^[a-f0-9]{64}$')
 
 
@@ -424,17 +426,45 @@ def usb_device(db, actor, board):
 @router.get('/usb-flash/models', dependencies=[Depends(require_usb_transport)])
 def usb_flash_models(actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_usb_access(actor)
-    return [{'key': model.key, 'name': model.name, 'firmware_profile': profile} for model, profile in db.execute(
+    return [{'key': model.key, 'name': model.name, 'firmware_profile': profile,
+             'firmware_program_key': model.firmware_program_key, 'firmware_target': model.firmware_target} for model, profile in db.execute(
         select(DeviceModel, FirmwareProgram.profile)
         .join(FirmwareProgram, DeviceModel.firmware_program_key == FirmwareProgram.key)
         .order_by(DeviceModel.name)
     )]
 
 
+@router.get('/usb-flash/programs', dependencies=[Depends(require_usb_transport)])
+def usb_flash_programs(actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.services.firmware_programs import serialize_program
+    from app.services.usb_firmware import USB_BOARDS, program_compatibility
+
+    require_usb_access(actor)
+    return [
+        {**serialize_program(program), 'supported_boards': [
+            board for board in USB_BOARDS if program_compatibility(program, board)
+        ]}
+        for program in db.scalars(select(FirmwareProgram).order_by(FirmwareProgram.name, FirmwareProgram.key))
+    ]
+
+
+def usb_program_matches(package, payload, model):
+    if not payload.program_key:
+        return
+    if package.get('program_key') is None and model and model.firmware_program_key == payload.program_key:
+        return  # Older staged packages lack selected-program metadata.
+    if (package.get('program_key') != payload.program_key or
+            package.get('program_revision') != payload.program_revision):
+        raise HTTPException(409, 'Use the program and revision saved for this pending flash.')
+
+
 @router.get('/usb-flash/devices/{serial_number}', dependencies=[Depends(require_usb_transport)])
 def usb_flash_device(serial_number: str, mac: str = Query(...), actor: User = Depends(get_current_user),
                      db: Session = Depends(get_db)):
+    from app.models.access_control import AuditEvent
+    from app.services.access_audit import USB_FLASH_ACTIONS
     from app.services.device_features import associated_model
+    from app.services.usb_firmware import open_package
 
     require_usb_access(actor)
     try:
@@ -444,10 +474,23 @@ def usb_flash_device(serial_number: str, mac: str = Query(...), actor: User = De
     device, binding = usb_device(db, actor, board)
     model = associated_model(db, device)
     program = program_for(db, model)
+
+    staged = open_package(board.board_mac, binding.pending_package) if (
+        binding and binding.pending_mode == 'blank' and binding.pending_package
+    ) else None
+    installed = db.scalar(select(AuditEvent).where(
+        AuditEvent.target == str(device.id), AuditEvent.result == 'success',
+        AuditEvent.action.in_(USB_FLASH_ACTIONS),
+        AuditEvent.details['serial_number'].as_string() == device.serial_number,
+    ).order_by(AuditEvent.id.desc()).limit(1))
     return {'serial_number': device.serial_number, 'model_key': model.key if model else None,
-            'firmware_profile': program.profile if program else None,
+            'firmware_version': device.firmware_version,
+            'installed': installed.details if installed else None,
+            'firmware_profile': staged.get('firmware_profile') if staged else program.profile if program else None,
             'name': model.name if model else device.model, 'owned': device.owner_id is not None,
-            'factory_pending': bool(binding and binding.pending_mode == 'blank' and binding.pending_package)}
+            'firmware_target': model.firmware_target if model else None,
+            'factory_pending': staged is not None,
+            **({key: staged.get(key) for key in ('board_type', 'program_key', 'program_revision', 'replace_flash')} if staged else {})}
 
 
 @router.get('/usb-flash/recovery/{mac}', dependencies=[Depends(require_usb_transport)])
@@ -461,7 +504,7 @@ def usb_flash_recovery(mac: str, actor: User = Depends(get_current_user), db: Se
     except ValueError:
         raise HTTPException(422, 'Invalid USB board identity.') from None
     binding = db.get(UsbProvisioning, board.board_mac)
-    if not binding or binding.pending_mode not in {'keep', 'reset'} or not binding.pending_package:
+    if not binding or binding.pending_mode not in {'keep', 'reset', 'replace'} or not binding.pending_package:
         return None
     device = db.get(Device, binding.device_id)
     if not can_manage_device(db, actor, device, 'inventory.change'):
@@ -469,8 +512,10 @@ def usb_flash_recovery(mac: str, actor: User = Depends(get_current_user), db: Se
     package = open_package(board.board_mac, binding.pending_package)
     return {'serial_number': device.serial_number, 'model_key': package['model_key'], 'name': device.name or device.model,
             'mode': binding.pending_mode, 'partition_sha256': package['partition_sha256'],
+            'previous_partition_sha256': package.get('previous_partition_sha256'),
             'firmware_profile': package.get('firmware_profile') or package['model_key'],
-            'board_type': package.get('board_type', 'esp32_s3')}
+            'board_type': package.get('board_type', 'esp32_s3'), 'program_key': package.get('program_key'),
+            'program_revision': package.get('program_revision')}
 
 
 @router.get('/usb-flash/factory/{mac}', dependencies=[Depends(require_usb_transport)])
@@ -504,6 +549,7 @@ def usb_flash_factory_status(mac: str, actor: User = Depends(get_current_user), 
         'firmware_profile': package.get('firmware_profile') or model.key,
         'board_type': package.get('board_type', 'esp32_s3'),
         'replace_flash': package.get('replace_flash', False),
+        'program_key': package.get('program_key'), 'program_revision': package.get('program_revision'),
     }
 
 
@@ -528,7 +574,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
     from app.services.provisioning_archive import stored_config
     from app.services.rbac import lock_security
     from app.services.usb_build_log import begin_build_log
-    from app.services.usb_firmware import USB_BOARDS, build_package, matches_board, open_package, require_builder, seal_package
+    from app.services.usb_firmware import USB_BOARDS, build_package, matches_board, open_package, program_compatibility, require_builder, seal_package
 
     require_usb_access(actor, *(['inventory.create'] if payload.mode == 'blank' else []))
     report = begin_build_log(actor.id, payload.diagnostic_id)
@@ -539,6 +585,13 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
         raise HTTPException(422, 'Detected chip or flash size does not match the selected board.')
     if payload.replace_flash and (payload.mode != 'blank' or payload.resume):
         raise HTTPException(422, 'Flash replacement is only available when preparing a factory package.')
+    if bool(payload.program_key) != (payload.program_revision is not None):
+        raise HTTPException(422, 'Select a firmware program and revision together.')
+    selected_program = db.get(FirmwareProgram, payload.program_key) if payload.program_key and not payload.resume else None
+    if payload.program_key and not payload.resume and (not selected_program or selected_program.revision != payload.program_revision):
+        raise HTTPException(409, 'The selected program changed. Reload the program list.')
+    if selected_program and not program_compatibility(selected_program, payload.board_type):
+        raise HTTPException(422, 'The selected program wiring is incompatible with this board.')
     mac = payload.board_mac
     if payload.mode == 'blank':
         if payload.serial_number or payload.partition_sha256:
@@ -566,6 +619,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
                     raise HTTPException(409, 'The saved factory package is for a different board type.')
                 if payload.replace_flash and not package.get('replace_flash'):
                     raise HTTPException(409, 'A factory package already exists. Reconnect to resume it.')
+                usb_program_matches(package, payload, model)
                 db.commit()
                 report('Using the saved factory package.')
                 return package
@@ -575,8 +629,13 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
             if payload.resume:
                 raise HTTPException(409, 'No pending factory package exists for this board.')
             model = db.get(DeviceModel, payload.model_key) if payload.model_key else None
-            if program_for(db, model) is None:
+            default_program = program_for(db, model)
+            if default_program is None:
                 raise HTTPException(422, 'Choose a supported Lily model.')
+            if selected_program and model.firmware_target != PROFILES[selected_program.profile].project:
+                raise HTTPException(422, 'The selected program does not match the product type.')
+            if not selected_program and not program_compatibility(default_program, payload.board_type):
+                raise HTTPException(422, 'The selected program wiring is incompatible with this board.')
             require_builder()
             result = create_inventory(db, model.device_type_id, model.key, usb_mac=mac)
             device = db.get(Device, result['device']['id'])
@@ -588,7 +647,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
             raise HTTPException(409, 'Resume the pending factory flash for this board.')
         require_mutable(device)
         require_cleanup_complete(db, device)
-        if payload.mode == 'reset':
+        if payload.mode in {'reset', 'replace'}:
             require_usb_access(actor, 'devices.delete')
             if device.owner_id is not None or device.lifecycle_status != 'INVENTORY':
                 raise HTTPException(409, 'Complete the device reset before flashing.')
@@ -599,16 +658,21 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
             if binding.pending_mode != payload.mode:
                 raise HTTPException(409, 'Resume the prepared update before changing the update mode.')
             saved = open_package(mac, binding.pending_package)
-            if (not model or saved['model_key'] != model.key or saved['partition_sha256'] != payload.partition_sha256
+            if (not model or saved['model_key'] != model.key or (saved.get('previous_partition_sha256') or saved['partition_sha256']) != payload.partition_sha256
                     or not matches_board(saved, payload.board_type)):
                 raise HTTPException(409, 'The saved update does not match this model and partition layout.')
+            usb_program_matches(saved, payload, model)
             report('Using the saved update package.')
             return saved
         if payload.resume:
             raise HTTPException(409, 'No pending update exists for this USB board.')
-    program = program_for(db, model)
+    program = (selected_program or program_for(db, model)) if model else None
     if program is None:
         raise HTTPException(422, 'Assign a firmware program to this product before flashing.')
+    if selected_program and model.firmware_target != PROFILES[program.profile].project:
+        raise HTTPException(422, 'The selected program does not match the product type.')
+    if not program_compatibility(program, payload.board_type):
+        raise HTTPException(422, 'The selected program wiring is incompatible with this board.')
     serial, key, device_id = device.serial_number, model.key, device.id
     program_key, revision = program.key, program.revision
     report(f'Using firmware program {program_key}, revision {revision}, with profile {program.profile}.')
@@ -616,18 +680,26 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
     profile, variables, archive = program.profile, program.variables, program.archive
     db.commit()
     package = build_package(
-        key, serial, archived['config_header'], factory=payload.mode == 'blank',
+        key, serial, archived['config_header'], factory=payload.mode in {'blank', 'replace'},
         partition_sha256=payload.partition_sha256, profile_key=profile,
         variables=variables, source_archive=archive, board_type=payload.board_type, report=report,
     )
     lock_security(db)
-    current_product = db.get(DeviceModel, key)
-    current_program = program_for(db, current_product)
-    if not current_program or current_program.key != program_key or current_program.revision != revision:
+    current_product = db.get(DeviceModel, key, populate_existing=True)
+    if not current_product:
+        raise HTTPException(409, 'The product changed during the build. Try flashing again.')
+    current_program_key = program_key if selected_program else current_product.firmware_program_key
+    current_program = db.get(FirmwareProgram, current_program_key, populate_existing=True) if current_program_key else None
+    if (not current_program or current_program.key != program_key or current_program.revision != revision
+            or (selected_program and current_product.firmware_target != PROFILES[profile].project)):
         raise HTTPException(409, 'The product firmware changed during the build. Try flashing again.')
-    package['completion_token'] = secrets.token_hex(32)
-    if payload.replace_flash:
+    package.update(program_key=program_key, program_revision=revision, program_name=current_program.name,
+                   firmware_profile=profile, board_type=payload.board_type,
+                   completion_token=secrets.token_hex(32))
+    if payload.replace_flash or payload.mode == 'replace':
         package['replace_flash'] = True
+    if payload.mode == 'replace':
+        package['previous_partition_sha256'] = payload.partition_sha256
     if payload.mode == 'blank':
         binding = db.get(UsbProvisioning, mac)
         device = db.get(Device, device_id)
@@ -644,6 +716,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
                 raise HTTPException(409, 'A factory package already exists. Reconnect to resume it.')
             if not matches_board(saved, payload.board_type):
                 raise HTTPException(409, 'The saved factory package is for a different board type.')
+            usb_program_matches(saved, payload, current_model)
             db.commit()
             return saved
         binding.pending_package = seal_package(mac, package)
@@ -654,7 +727,7 @@ def usb_flash_package(payload: UsbPackageRequest, response: Response,
         require_mutable(current)
         require_cleanup_complete(db, current)
         current_model = associated_model(db, current)
-        if not current_model or current_model.key != key or (payload.mode == 'reset' and current.owner_id is not None):
+        if not current_model or current_model.key != key or (payload.mode in {'reset', 'replace'} and (current.owner_id is not None or current.lifecycle_status != 'INVENTORY')):
             raise HTTPException(409, 'The inventory device changed during the firmware build.')
         if binding and binding.pending_package:
             raise HTTPException(409, 'A different request prepared this board. Reconnect to resume it.')
@@ -693,7 +766,7 @@ def usb_flash_complete(payload: UsbComplete, actor: User = Depends(get_current_u
     from app.services.rbac import lock_security
     from app.services.usb_firmware import open_package
 
-    permission = {'blank': ('inventory.create',), 'reset': ('devices.delete',), 'keep': ()}[payload.mode]
+    permission = {'blank': ('inventory.create',), 'reset': ('devices.delete',), 'replace': ('devices.delete',), 'keep': ()}[payload.mode]
     require_usb_access(actor, *permission)
     lock_security(db)
     device, binding = usb_device(db, actor, payload)
@@ -709,7 +782,16 @@ def usb_flash_complete(payload: UsbComplete, actor: User = Depends(get_current_u
     binding.pending_package = None
     binding.pending_mode = None
     binding.completed_token_hash = token_hash
-    audit(db, actor.id, 'inventory.usb_flash.' + payload.mode, device.id)
+    audit(db, actor.id, 'inventory.usb_flash.' + payload.mode, device.id, details={
+        'board_mac': ':'.join(payload.board_mac[i:i + 2] for i in range(0, 12, 2)),
+        'board_type': package.get('board_type', 'esp32_s3'),
+        'serial_number': device.serial_number,
+        'program_key': package.get('program_key'),
+        'program_name': package.get('program_name'),
+        'program_revision': package.get('program_revision'),
+        'firmware_profile': package.get('firmware_profile'),
+        'erase_flash': bool(package.get('replace_flash')),
+    })
     db.commit()
     return {'status': 'completed'}
 

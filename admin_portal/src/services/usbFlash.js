@@ -3,9 +3,11 @@ import { md5 } from "@noble/hashes/legacy.js";
 export const DEFAULT_BOARD = "esp32_s3";
 const XIAO_BOARD = "xiao_esp32_c3";
 const XIAO_C6_BOARD = "xiao_esp32_c6";
+export const SUPERMINI_BOARD = "esp32_c3_supermini";
 export const USB_BOARDS = {
   [DEFAULT_BOARD]: { label: "ESP32-S3 N16R8", chip: "ESP32-S3", chipId: 9, flashSize: 16 * 1024 * 1024, audioFs: 0x610000 },
   [XIAO_BOARD]: { label: "Seeed Studio XIAO ESP32-C3", chip: "ESP32-C3", chipId: 5, flashSize: 4 * 1024 * 1024, audioFs: 0x210000, xiao: true },
+  [SUPERMINI_BOARD]: { label: "ESP32-C3 SuperMini", chip: "ESP32-C3", chipId: 5, flashSize: 4 * 1024 * 1024, audioFs: 0x210000, xiao: true },
   [XIAO_C6_BOARD]: { label: "Seeed Studio XIAO ESP32-C6", chip: "ESP32-C6", chipId: 13, flashSize: 4 * 1024 * 1024, audioFs: 0x290000, xiao: true },
 };
 const PARTITION_ADDRESS = 0x8000;

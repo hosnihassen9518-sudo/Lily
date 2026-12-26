@@ -5,12 +5,14 @@ import {render,screen,fireEvent,waitFor,cleanup} from '@testing-library/react';
 import DeviceTypesPage from './DeviceTypesPage';
 import {api} from '../services/api';
 vi.mock('../context/AuthContext',()=>({useAuth:()=>({can:()=>true})}));
-vi.mock('../services/api',()=>({api:{deviceTypes:vi.fn(),deviceModels:vi.fn(),deviceFeatures:vi.fn(),firmwarePrograms:vi.fn(),usbFlashModels:vi.fn(),createDeviceModel:vi.fn(),updateDeviceModel:vi.fn(),deleteDeviceModel:vi.fn()}}));
+vi.mock('../services/api',()=>({api:{deviceTypes:vi.fn(),deviceModels:vi.fn(),deviceFeatures:vi.fn(),firmwarePrograms:vi.fn(),usbFlashModels:vi.fn(),usbFlashPrograms:vi.fn(),createDeviceModel:vi.fn(),updateDeviceModel:vi.fn(),deleteDeviceModel:vi.fn()}}));
 beforeEach(()=>{
  api.deviceTypes.mockResolvedValue([{id:1,key:'light',name:'Light',capabilities:[]}]);
  api.deviceModels.mockResolvedValue([{key:'lamp',name:'Lamp',device_type_id:1,hardware_version:'1',firmware_target:'esp32_test_light',capabilities:['power','light','brightness']}]);
  api.firmwarePrograms.mockResolvedValue({ programs: [{ key: "lily_led_strip", name: "RGB Light", profile: "lily_led_strip", firmware_target: "esp32_test_light" }] });
- api.usbFlashModels.mockResolvedValue([{ key: "lily_v2", name: "Lily Light + Speaker" }]);
+ api.usbFlashModels.mockResolvedValue([{ key: "lily_v2", name: "Lily Light + Speaker", firmware_target: "esp32_device", firmware_program_key: "lily_v2" }]);
+ api.usbFlashPrograms.mockResolvedValue([{ key: "lily_v2", name: "Light + Music", profile: "lily_v2",
+   firmware_target: "esp32_device", revision: 1, supported_boards: ["esp32_s3"] }]);
  api.deviceFeatures.mockResolvedValue(['power','light','brightness','rgb','audio','volume'].map(key=>({key,name:key,description:key+' feature'})));
 });
 afterEach(()=>{cleanup();vi.resetAllMocks();});
@@ -58,9 +60,11 @@ it('selecting color includes light and power and removing power removes dependen
  expect(screen.getByRole('checkbox',{name:'rgb'}).checked).toBe(false);
 });
 
-it("opens product-first USB provisioning from Products", async () => {
+it("opens guided USB provisioning from Products", async () => {
  render(<DeviceTypesPage />);
  fireEvent.click(screen.getByRole("button", { name: "Add USB device" }));
+ fireEvent.click(await screen.findByRole("button", { name: /Light \+ Music/ }));
+ fireEvent.click(screen.getByRole("button", { name: "Next" }));
  await screen.findByRole("option", { name: "Lily Light + Speaker" });
  expect(screen.getByRole("button", { name: "Connect COM port" }).disabled).toBe(false);
 });

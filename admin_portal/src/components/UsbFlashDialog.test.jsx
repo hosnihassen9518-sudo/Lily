@@ -7,7 +7,7 @@ import { api } from "../services/api";
 import * as usb from "../services/usbFlash";
 
 vi.mock("../services/api", () => ({ api: {
-  usbFlashModels: vi.fn(), usbFlashDevice: vi.fn(), usbFlashFactoryStatus: vi.fn(), usbFlashRecovery: vi.fn(), usbFlashPackage: vi.fn(),
+  usbFlashModels: vi.fn(), usbFlashPrograms: vi.fn(), usbFlashDevice: vi.fn(), usbFlashFactoryStatus: vi.fn(), usbFlashRecovery: vi.fn(), usbFlashPackage: vi.fn(),
   usbFlashBuildLog: vi.fn(), usbFlashReset: vi.fn(), usbFlashComplete: vi.fn(),
 } }));
 vi.mock("../services/usbFlash", async (importOriginal) => ({
@@ -303,5 +303,67 @@ describe("Add device over COM", () => {
     expect(screen.queryByRole("button", { name: "Push configuration" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reset device" })).toBeNull();
     expect(api.usbFlashPackage).not.toHaveBeenCalled();
+  });
+});
+
+describe("guided USB flashing", () => {
+  const speakerProgram = { key: "lily_v2", name: "Light + Music", revision: 2, profile: "lily_v2",
+    firmware_target: "esp32_device", supported_boards: ["esp32_s3", "esp32_c3_supermini"],
+    source_files: ["src/audio_player.cpp"] };
+
+  beforeEach(() => {
+    api.usbFlashPrograms.mockResolvedValue([speakerProgram]);
+    api.usbFlashModels.mockResolvedValue([{ ...model, firmware_target: "esp32_device", firmware_program_key: "lily_v2" }]);
+  });
+
+  it("finds programs by code file, confirms an ambiguous C3 profile, and keeps the program for the next board", async () => {
+    const c3 = { ...hardware, chip: "ESP32-C3", board_type: "xiao_esp32_c3", flash_size: 4194304 };
+    const next = { ...hardware, mac: "11:22:33:44:55:77" };
+    usb.connectBoard.mockResolvedValueOnce({ board: { ...c3, kind: "blank" } })
+      .mockResolvedValueOnce({ board: { ...next, kind: "blank" } });
+    render(<UsbFlashDialog guided allowFactory onClose={vi.fn()} />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search programs" }), { target: { value: "audio_player.cpp buttons" } });
+    fireEvent.click(await screen.findByRole("button", { name: /Light \+ Music/ }));
+    expect(screen.getByText("ESP32-C3 SuperMini")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    connect();
+    const profile = await screen.findByLabelText("ESP32-C3 board profile");
+    const flash = screen.getByRole("button", { name: "Flash firmware" });
+    expect(flash.disabled).toBe(true);
+    fireEvent.change(profile, { target: { value: "esp32_c3_supermini" } });
+    fireEvent.click(flash);
+    await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
+    expect(api.usbFlashPackage).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      board_type: "esp32_c3_supermini", program_key: "lily_v2", program_revision: 2, mac: c3.mac,
+    }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Flash another board" }));
+    expect(await screen.findByText("1 board flashed")).toBeTruthy();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    connect();
+    fireEvent.click(await screen.findByRole("button", { name: "Flash firmware" }));
+    await screen.findByText("2 boards flashed");
+    expect(api.usbFlashPackage).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      board_type: "esp32_s3", program_key: "lily_v2", program_revision: 2, mac: next.mac,
+    }));
+  });
+
+  it("requires explicit confirmation and a matching full package before replacing existing firmware", async () => {
+    usb.connectBoard.mockResolvedValue({ board: existing });
+    api.usbFlashDevice.mockResolvedValue({ model_key: model.key, name: model.name, owned: false });
+    api.usbFlashPackage.mockResolvedValue({ serial_number, completion_token: "staged-token", replace_flash: true });
+    render(<UsbFlashDialog guided allowReset onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Light \+ Music/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    connect();
+    fireEvent.change(await screen.findByLabelText("Existing device"), { target: { value: "replace" } });
+    const replace = screen.getByRole("button", { name: "Erase and replace" });
+    expect(replace.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Confirm erasing/ }));
+    fireEvent.click(replace);
+    await screen.findByText(`Flash and reboot verified for ${serial_number}.`);
+    expect(api.usbFlashPackage).toHaveBeenCalledWith(expect.objectContaining({ mode: "replace", serial_number }));
+    expect(usb.validatePackage).toHaveBeenCalledBefore(usb.eraseFactoryFlash);
+    expect(usb.eraseFactoryFlash).toHaveBeenCalledBefore(usb.writeFirmware);
   });
 });

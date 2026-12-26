@@ -17,7 +17,9 @@ from fastapi import HTTPException
 
 from app.core.config import settings
 from app.services.provisioning_archive import cipher
-from app.services.firmware_programs import PROFILES, apply_variables, write_source
+from app.services.firmware_programs import (
+    PROFILES, XIAO_GPIO_PINS, XIAO_C6_GPIO_PINS, apply_variables, write_source,
+)
 
 
 @dataclass(frozen=True)
@@ -31,9 +33,11 @@ class UsbBoardTarget:
 DEFAULT_BOARD = 'esp32_s3'
 XIAO_BOARD = 'xiao_esp32_c3'
 XIAO_C6_BOARD = 'xiao_esp32_c6'
+SUPERMINI_BOARD = 'esp32_c3_supermini'
 USB_BOARDS = {
     DEFAULT_BOARD: UsbBoardTarget('ESP32-S3', 9, 16 * 1024 * 1024),
     XIAO_BOARD: UsbBoardTarget('ESP32-C3', 5, 4 * 1024 * 1024, xiao=True),
+    SUPERMINI_BOARD: UsbBoardTarget('ESP32-C3', 5, 4 * 1024 * 1024, xiao=True),
     XIAO_C6_BOARD: UsbBoardTarget('ESP32-C6', 13, 4 * 1024 * 1024, xiao=True),
 }
 XIAO_ENVIRONMENTS = {
@@ -41,6 +45,11 @@ XIAO_ENVIRONMENTS = {
         'lily_v2': 'seeed_xiao_esp32c3',
         'lily_led_strip': 'xiao_led_strip',
         'lily_gpio_light': 'xiao_gpio_light',
+    },
+    SUPERMINI_BOARD: {
+        'lily_v2': 'esp32_c3_supermini',
+        'lily_led_strip': 'supermini_led_strip',
+        'lily_gpio_light': 'supermini_gpio_light',
     },
     XIAO_C6_BOARD: {
         'lily_v2': 'seeed_xiao_esp32c6',
@@ -64,6 +73,22 @@ def build_variables(profile_key, variables, board_type):
     elif profile.factory_filesystem:
         defines['LILY_V2_CONFIG'] = 1
     return defines
+
+
+def program_compatibility(program, board_type):
+    """Check that the program's outputs and inputs fit distinct exposed pins."""
+    values = build_variables(program.profile, program.variables, board_type)
+    audio_pins = ('RGB_PIN', 'I2S_BCLK_PIN', 'I2S_LRC_PIN', 'I2S_DOUT_PIN', 'LIGHT_TOUCH_PIN', 'MUSIC_TOUCH_PIN')
+    if board_type == DEFAULT_BOARD:
+        exposed = {*range(0, 22), *range(38, 46), 47, 48}
+        prefix = ''
+    elif board_type == XIAO_C6_BOARD:
+        exposed, prefix = XIAO_C6_GPIO_PINS, 'XIAO_C6_'
+    else:
+        exposed = XIAO_GPIO_PINS if board_type == XIAO_BOARD else {*range(0, 11), 20, 21}
+        prefix = 'XIAO_'
+    pins = [values[prefix + key] for key in audio_pins] if program.profile == 'lily_v2' else [values['LED_PIN']]
+    return len(pins) == len(set(pins)) and exposed.issuperset(pins)
 
 
 def matches_board(package, board_type):

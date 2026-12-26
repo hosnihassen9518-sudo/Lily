@@ -88,6 +88,7 @@ export const api = {
   setUsbFlashPolicy: (allow_http) => request("/admin/usb-flash-policy", {
     method: "PATCH", body: JSON.stringify({ allow_http }),
   }),
+  usbFlashPrograms: () => request("/admin/usb-flash/programs"),
   usbFlashModels: () => request("/admin/usb-flash/models"),
   usbFlashDevice: (serial, mac) => request(`/admin/usb-flash/devices/${encodeURIComponent(serial)}?mac=${encodeURIComponent(mac)}`),
   usbFlashFactoryStatus: (mac) => request(`/admin/usb-flash/factory/${encodeURIComponent(mac)}`),

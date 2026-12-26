@@ -300,3 +300,69 @@ def test_unrecognized_factory_flash_requires_explicit_replacement_and_cannot_rep
     assert client.post(f'{USB}/complete', json=completion, headers=admin).status_code == 200
     assert client.get(status_url, headers=admin).json() == {'status': 'blocked'}
     assert client.post(f'{USB}/package', json=payload, headers=admin).status_code == 409
+
+
+def test_guided_catalog_signed_package_and_audit(client, db, admin, owner, monkeypatch):
+    from app.models.device import Device
+    from app.services import usb_firmware
+
+    seed_models(db)
+    programs = {entry['key']: entry for entry in client.get(f'{USB}/programs', headers=admin).json()}
+    assert len(programs) >= 4
+    assert usb_firmware.SUPERMINI_BOARD in programs['lily_normal_light']['supported_boards']
+    assert client.get(f'{USB}/programs', headers=owner[1]).status_code == 403
+
+    builds = []
+
+    def build(model_key, serial, header, *, factory, partition_sha256, profile_key, variables, source_archive, board_type, report):
+        builds.append((factory, partition_sha256, board_type, variables.get('LILY_ENABLE_SCHEDULES')))
+        return {'model_key': model_key, 'serial_number': serial, 'partition_sha256': 'b' * 64, 'segments': []}
+
+    monkeypatch.setattr(usb_firmware, 'require_builder', lambda: None)
+    monkeypatch.setattr(usb_firmware, 'build_package', build)
+    payload = {'chip': 'ESP32-C3', 'flash_size': 4 * 1024 * 1024, 'mac': BOARD['mac'],
+               'mode': 'blank', 'board_type': usb_firmware.SUPERMINI_BOARD, 'model_key': 'lily_led_strip',
+               'program_key': 'lily_scheduled_light', 'program_revision': 1}
+    package = client.post(f'{USB}/package', json=payload, headers=admin)
+    assert package.status_code == 200, package.text
+    package = package.json()
+    assert builds == [(True, None, usb_firmware.SUPERMINI_BOARD, 1)]
+    assert package['program_revision'] == 1
+    assert db.get(DeviceModel, 'lily_led_strip').firmware_program_key == 'lily_led_strip'
+    pending = client.get(f"{USB}/factory/{BOARD['mac']}", headers=admin).json()
+    assert pending['program_key'] == 'lily_scheduled_light'
+    other = {**payload, 'program_key': 'lily_normal_light', 'resume': True}
+    assert client.post(f'{USB}/package', json=other, headers=admin).status_code == 409
+    complete = {'mac': BOARD['mac'], 'mode': 'blank', 'serial_number': package['serial_number'],
+                'completion_token': package['completion_token']}
+    for _ in range(2):
+        assert client.post(f'{USB}/complete', headers=admin, json=complete).status_code == 200
+    audit = client.get('/api/v1/access/audit?category=usb', headers=admin).json()
+    assert len(audit) == 1
+    assert audit[0]['actor_email']
+    assert audit[0]['details']['board_mac'] == BOARD['mac'].lower()
+    assert audit[0]['details']['program_revision'] == 1
+
+    replacement = {**payload, 'mode': 'replace', 'serial_number': package['serial_number'],
+                   'partition_sha256': 'b' * 64, 'program_key': 'lily_normal_light'}
+    device = db.get(Device, db.get(UsbProvisioning, '1234567890ab').device_id)
+    device.owner_id = owner[0].id
+    db.commit()
+    assert client.post(f'{USB}/package', json=replacement, headers=admin).status_code == 409
+    device.owner_id = None
+    db.commit()
+    replaced = client.post(f'{USB}/package', json=replacement, headers=admin)
+    assert replaced.status_code == 200, replaced.text
+    replaced = replaced.json()
+    assert replaced['replace_flash'] is True
+    assert builds[-1] == (True, 'b' * 64, usb_firmware.SUPERMINI_BOARD, 0)
+    recovery = client.get(f"{USB}/recovery/{BOARD['mac']}", headers=admin).json()
+    assert recovery['mode'] == 'replace'
+    assert recovery['previous_partition_sha256'] == 'b' * 64
+    resumed = client.post(f'{USB}/package', json={**replacement, 'resume': True}, headers=admin)
+    assert resumed.json() == replaced
+    assert client.post(f'{USB}/complete', headers=admin, json={
+        **complete, 'mode': 'replace', 'completion_token': replaced['completion_token'],
+    }).status_code == 200
+    installed = client.get(f"{USB}/devices/{package['serial_number']}", params={'mac': BOARD['mac']}, headers=admin).json()
+    assert installed['installed']['program_key'] == 'lily_normal_light'
