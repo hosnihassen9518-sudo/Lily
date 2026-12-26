@@ -8,3 +8,7 @@
 #if defined(LILY_V2_CONFIG) && !defined(LILY_V2)
 #error "Lily v2 factory configuration requires PlatformIO environment lily_v2"
 #endif
+
+#ifndef LILY_HEARTBEAT_MS
+#define LILY_HEARTBEAT_MS 30000UL
+#endif

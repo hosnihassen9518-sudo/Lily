@@ -12,23 +12,19 @@ import {
   KeyRound,
   Download,
   FileSpreadsheet,
-  Usb,
 } from "lucide-react";
 import { api } from "../services/api";
 import StatusBadge from "../components/StatusBadge";
 import Modal from "../components/Modal";
 import EmptyState from "../components/EmptyState";
-import UsbFlashDialog from "../components/UsbFlashDialog";
 
 export default function DevicesPage({ inventoryOnly = false }) {
   const { can } = useAuth();
-  const canFlash = can("inventory.change") && can("inventory.export_secrets");
   const [modelEdit, setModelEdit] = useState(null);
   const [modelChoice, setModelChoice] = useState("");
   const [devices, setDevices] = useState([]);
   const [query, setQuery] = useState("");
   const [showCreate, setShowCreate] = useState(false);
-  const [showFlash, setShowFlash] = useState(null);
   const [error, setError] = useState("");
   const [types, setTypes] = useState([]);
   const [models, setModels] = useState([]);
@@ -246,13 +242,10 @@ export default function DevicesPage({ inventoryOnly = false }) {
         <PermissionGate permission="inventory.create" action>
           <button
             className="primary-button"
-            onClick={() => {
-              if (canFlash) setShowFlash("factory");
-              else openManualCreation();
-            }}
+            onClick={openManualCreation}
           >
             <Plus size={18} />
-            Add device
+            Generate configuration file
           </button>
         </PermissionGate>
       </div>
@@ -269,12 +262,6 @@ export default function DevicesPage({ inventoryOnly = false }) {
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        {canFlash && (
-          <button className="secondary-button" onClick={() => setShowFlash("update")}>
-            <Usb size={17} />
-            Flash over USB
-          </button>
-        )}
         <PermissionGate permission="devices.export" action>
           <button
             className="secondary-button"
@@ -287,9 +274,6 @@ export default function DevicesPage({ inventoryOnly = false }) {
             Export CSV
           </button>
         </PermissionGate>
-        {canFlash && can("inventory.create") && (
-          <button className="secondary-button" onClick={openManualCreation}>Generate configuration file</button>
-        )}
         <button className="secondary-button" onClick={load}>
           <RefreshCw size={17} />
           Refresh
@@ -299,7 +283,8 @@ export default function DevicesPage({ inventoryOnly = false }) {
       <div className="panel no-pad">
         {filtered.length ? (
           <div className="table-wrap">
-            <table>
+            <table className="fixed-table devices-table">
+              <colgroup><col /><col /><col /><col /><col /><col /><col /><col className="device-actions-column" /></colgroup>
               <thead>
                 <tr>
                   <th>Device</th>
@@ -309,7 +294,7 @@ export default function DevicesPage({ inventoryOnly = false }) {
                   <th>Wi-Fi</th>
                   <th>Storage</th>
                   <th>Last seen</th>
-                  <th />
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -336,7 +321,7 @@ export default function DevicesPage({ inventoryOnly = false }) {
                         : "Never"}
                     </td>
                     <td>
-                      <div className="row-actions">
+                      <div className="row-actions device-row-actions">
                         <PermissionGate
                           permission="inventory.export_secrets"
                           action
@@ -375,9 +360,9 @@ export default function DevicesPage({ inventoryOnly = false }) {
                             <RefreshCw size={18} />
                           </button>
                         </PermissionGate>
-                        {can("devices.change") && can("models.read") && <button className="secondary-button" onClick={async () => {
+                        <div>{can("devices.change") && can("models.read") && <button className="secondary-button" onClick={async () => {
                           try {setModels(await api.deviceModels()); setModelChoice(""); setModelEdit(d);} catch(err) {setError(err.message);}
-                        }}>Change model</button>}
+                        }}>Change model</button>}</div>
                         <PermissionGate permission="devices.change" action>
                           <button
                             className="icon-button"
@@ -418,13 +403,6 @@ export default function DevicesPage({ inventoryOnly = false }) {
         )}
       </div>
 
-      {showFlash && <UsbFlashDialog
-        factoryOnly={showFlash === "factory"}
-        allowFactory={can("inventory.create")}
-        allowReset={can("devices.delete")}
-        onClose={() => setShowFlash(null)}
-        onComplete={load}
-      />}
       {modelEdit && <Modal title="Change device model" onClose={()=>setModelEdit(null)}>
         <form className="form-grid" onSubmit={async e => {e.preventDefault(); try {
           await api.access(`/devices/admin/${modelEdit.id}/model`, "PATCH", {model_key:modelChoice});

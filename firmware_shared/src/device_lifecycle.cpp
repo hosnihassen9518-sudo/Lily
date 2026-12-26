@@ -7,6 +7,7 @@
 #include <mbedtls/pk.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/sha256.h>
+#include <mbedtls/version.h>
 #include <esp_gap_ble_api.h>
 #include <memory>
 #ifndef DEVICE_SERVER_PUBLIC_KEY
@@ -25,6 +26,15 @@ bool initialized = false;
 bool bluetoothReady = false;
 unsigned long lastPoll = 0;
 int rng(void*, unsigned char* bytes, size_t count) { esp_fill_random(bytes, count); return 0; }
+int parseReceiptKey(mbedtls_pk_context& ctx, const String& key) {
+#if MBEDTLS_VERSION_MAJOR >= 3
+  return mbedtls_pk_parse_key(&ctx, reinterpret_cast<const unsigned char*>(key.c_str()),
+                             key.length()+1, nullptr, 0, rng, nullptr);
+#else
+  return mbedtls_pk_parse_key(&ctx, reinterpret_cast<const unsigned char*>(key.c_str()),
+                             key.length()+1, nullptr, 0);
+#endif
+}
 String receiptKey() {
   // A provisioned factory key must match the identity registered by inventory.
   // Generated NVS keys are only for boards without a factory receipt key.
@@ -48,7 +58,7 @@ String publicKey() {
   const String key=receiptKey();
   if(key.isEmpty()) return "";
   mbedtls_pk_context ctx; mbedtls_pk_init(&ctx);
-  int result=mbedtls_pk_parse_key(&ctx,(const unsigned char*)key.c_str(),key.length()+1,nullptr,0);
+  int result=parseReceiptKey(ctx,key);
   unsigned char pem[512]={0};
   if(result==0) result=mbedtls_pk_write_pubkey_pem(&ctx,pem,sizeof(pem));
   String output=result==0 ? String((const char*)pem) : String("");
@@ -57,10 +67,14 @@ String publicKey() {
 String signReceipt(const String& body) {
   String key=receiptKey();
   mbedtls_pk_context ctx; mbedtls_pk_init(&ctx);
-  int result=mbedtls_pk_parse_key(&ctx,(const unsigned char*)key.c_str(),key.length()+1,nullptr,0);
+  int result=parseReceiptKey(ctx,key);
   unsigned char hash[32], signature[128], encoded[256]; size_t size=0, encodedSize=0;
-  mbedtls_sha256_ret((const unsigned char*)body.c_str(),body.length(),hash,0);
+  mbedtls_sha256((const unsigned char*)body.c_str(),body.length(),hash,0);
+#if MBEDTLS_VERSION_MAJOR >= 3
+  if(result==0) result=mbedtls_pk_sign(&ctx,MBEDTLS_MD_SHA256,hash,32,signature,sizeof(signature),&size,rng,nullptr);
+#else
   if(result==0) result=mbedtls_pk_sign(&ctx,MBEDTLS_MD_SHA256,hash,32,signature,&size,rng,nullptr);
+#endif
   if(result==0) result=mbedtls_base64_encode(encoded,sizeof(encoded)-1,&encodedSize,signature,size);
   mbedtls_pk_free(&ctx);
   if(result!=0) return "";
@@ -97,7 +111,7 @@ bool verifyEnvelope(const String& raw,const String& expectedKind,const String& e
   if(mbedtls_base64_decode(decoded,sizeof(decoded),&count,(const unsigned char*)signature.c_str(),signature.length())!=0)return false;
   mbedtls_pk_context ctx;mbedtls_pk_init(&ctx);
   int result=mbedtls_pk_parse_public_key(&ctx,(const unsigned char*)DEVICE_SERVER_PUBLIC_KEY,strlen(DEVICE_SERVER_PUBLIC_KEY)+1);
-  mbedtls_sha256_ret((const unsigned char*)body.c_str(),body.length(),hash,0);
+  mbedtls_sha256((const unsigned char*)body.c_str(),body.length(),hash,0);
   if(result==0)result=mbedtls_pk_verify(&ctx,MBEDTLS_MD_SHA256,hash,32,decoded,count);
   mbedtls_pk_free(&ctx);
   if(result!=0 || deserializeJson(operation,body))return false;

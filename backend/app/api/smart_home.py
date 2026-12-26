@@ -19,6 +19,8 @@ from app.schemas.smart_home import (
 from app.services.mqtt_service import mqtt_service
 from app.services.device_features import associated_model, validate_state, validate_command, light_payload
 
+from app.services.access_audit import audit_command
+
 router = APIRouter(tags=["smart-home"])
 
 
@@ -204,6 +206,13 @@ def generic_command(device_id: int, payload: GenericCommand, user: User = Depend
     if payload.type == 'light': payload.payload = light_payload(db, device, payload.payload)
     from app.api.device_operations import device_generation
     delivered = mqtt_service.publish_command(device.serial_number, {"type": payload.type, "payload": payload.payload}, generation=device_generation(db,device))
+    requested = {
+        key: value for key, value in payload.payload.items()
+        if key in {'enabled', 'brightness', 'r', 'g', 'b', 'volume', 'music_id'}
+        and type(value) in {int, bool, float}
+    }
+    audit_command(db, user.id, device, payload.type.replace('_', ' ').capitalize(), delivered,
+                  requested=requested or None)
     db.commit()
     return {"ok": True, "mqtt_published": delivered}
 

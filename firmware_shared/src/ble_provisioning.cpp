@@ -98,7 +98,7 @@ class StatusCallbacks : public BLECharacteristicCallbacks {
     deserializeJson(doc, statusJson);
     doc["authenticated"] = authenticated.load();
     String output; serializeJson(doc, output);
-    characteristic->setValue(std::string(output.c_str()));
+    characteristic->setValue(output.c_str());
     xSemaphoreGive(statusLock);
   }
 };
@@ -106,7 +106,8 @@ class StatusCallbacks : public BLECharacteristicCallbacks {
 class CommandCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* characteristic) override {
     if (!authenticated.load()) { Serial.println("Lily BLE write ignored: link is not authenticated"); return; }
-    const std::string fragment = characteristic->getValue();
+    const auto value = characteristic->getValue();
+    const std::string fragment(value.c_str(), value.length());
     Serial.printf("Lily BLE command chunk: %u bytes\n", (unsigned)fragment.size());
     xSemaphoreTake(bufferLock, portMAX_DELAY);
     for (const char byte : fragment) {
@@ -188,7 +189,7 @@ void beginBleProvisioning(bool configured, BleProvisionHandler handler) {
       JsonDocument doc;doc["version"]=1;doc["serial"]=DEVICE_SERIAL;doc["firmware"]=FIRMWARE_VERSION;
       doc["device_type_key"]=DEVICE_TYPE_KEY;doc["challenge"]=deviceChallenge();doc["generation"]=deviceGeneration();
       doc["management"]=deviceManagementSupported();doc["reset_pending"]=deviceResetPending();doc["wifi_scan"]=true;
-      String output;serializeJson(doc,output);characteristic->setValue(std::string(output.c_str()));
+      String output;serializeJson(doc,output);characteristic->setValue(output.c_str());
     }
   };
   info->setCallbacks(new InfoCallbacks());

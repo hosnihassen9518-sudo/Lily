@@ -1,4 +1,5 @@
 import { useAuth } from "../context/AuthContext";
+import UsbFlashDialog from "../components/UsbFlashDialog";
 import Modal from "../components/Modal";
 import PermissionGate from "../components/PermissionGate";
 import React, { useEffect, useState } from "react";
@@ -14,12 +15,16 @@ export default function DeviceTypesPage() {
   const [caps, setCaps] = useState("");
   const [models, setModels] = useState([]);
   const [features, setFeatures] = useState([]);
+  const [programs, setPrograms] = useState([]);
+  const [flash, setFlash] = useState(null);
+  const canReadProducts = can("models.read");
+  const canFlash = can("inventory.change") && can("inventory.export_secrets");
   const emptyModel = {
     key: "",
     name: "",
     device_type_id: "",
     hardware_version: "1.0",
-    firmware_target: "esp32_device",
+    firmware_program_key: "",
     theme_key: "",
     image_key: "",
     capabilities: [],
@@ -35,22 +40,24 @@ export default function DeviceTypesPage() {
   async function load() {
     try {
       setError("");
-      const [types, models, features] = await Promise.all([
+      const [types, models, features, firmware] = await Promise.all([
         can("device_types.read") ? api.deviceTypes() : Promise.resolve([]),
         api.deviceModels(),
         api.deviceFeatures(),
+        api.firmwarePrograms(),
       ]);
       setRows(types);
       setModels(models);
       setFeatures(features);
+      setPrograms(firmware.programs);
       setReady(true);
     } catch (e) {
       setError(e.message);
     }
   }
   useEffect(() => {
-    load();
-  }, []);
+    if (canReadProducts) load();
+  }, [canReadProducts]);
 
   function toggleFeature(key, checked) {
     setModel((current) => {
@@ -89,10 +96,11 @@ export default function DeviceTypesPage() {
     setError("");
     setNotice("");
     try {
-      const { key, ...fields } = model;
+      const { key, firmware_target, ...fields } = model;
       const payload = {
         ...fields,
         device_type_id: Number(model.device_type_id),
+        firmware_program_key: model.firmware_program_key || null,
         theme_key: model.theme_key || null,
         image_key: model.image_key || null,
       };
@@ -153,15 +161,21 @@ export default function DeviceTypesPage() {
     }
   }
 
+  const selectedType = rows.find((type) => type.id === Number(model.device_type_id));
+  const typeTarget = { lily_audio_light: "esp32_device", test_light: "esp32_test_light" }[selectedType?.key];
+  const compatiblePrograms = programs.filter((program) => !typeTarget || program.firmware_target === typeTarget);
+
   return (
     <>
       <div className="page-heading">
         <div>
-          <h1>Models & features</h1>
-          <p>Define hardware models and the controls shown in the mobile app.</p>
+          <h1>Products</h1>
+          <p>Manage product models, assigned firmware, and mobile controls.</p>
           </div><div className="access-actions">
-            {can("models.create") && <button className="primary-button" onClick={()=>{setModel(emptyModel);setEditing(false);setShowModel(true);setError("");}}>Create model</button>}
-            {can("device_types.create") && <button className="secondary-button" onClick={()=>setShowType(true)}>Create device type</button>}
+            {canFlash && can("inventory.create") && <button className="secondary-button" onClick={() => setFlash({ factoryOnly: true })}>Add USB device</button>}
+            {canFlash && <button className="secondary-button" onClick={() => setFlash({})}>Flash device over USB</button>}
+            {canReadProducts && can("models.create") && <button className="primary-button" onClick={()=>{setModel(emptyModel);setEditing(false);setShowModel(true);setError("");}}>Create product</button>}
+            {canReadProducts && can("device_types.create") && <button className="secondary-button" onClick={()=>setShowType(true)}>Create device type</button>}
         </div>
       </div>
       {error && !showModel && !showType && (
@@ -174,7 +188,7 @@ export default function DeviceTypesPage() {
           {notice}
         </div>
       )}
-      {showModel && <Modal title={editing ? "Edit model" : "Create model"} wide onClose={()=>!busy && setShowModel(false)}>
+      {showModel && <Modal title={editing ? "Edit product" : "Create product"} wide onClose={()=>!busy && setShowModel(false)}>
       {error && <div role="alert" className="alert error">{error}</div>}
       <div>
         <div className="panel-header">
@@ -214,9 +228,9 @@ export default function DeviceTypesPage() {
               required
               disabled={busy}
               value={model.device_type_id}
-              onChange={(e) =>
-                setModel({ ...model, device_type_id: e.target.value })
-              }
+              onChange={(e) => setModel({
+                ...model, device_type_id: e.target.value, firmware_program_key: "",
+              })}
             >
               <option value="">Choose type</option>
               {rows.map((t) => (
@@ -238,16 +252,17 @@ export default function DeviceTypesPage() {
             />
           </label>
           <label>
-            Firmware target
+            Firmware program
             <select
+              required={!editing || Boolean(models.find((product) => product.key === model.key)?.firmware_program_key)}
               disabled={busy}
-              value={model.firmware_target}
-              onChange={(e) =>
-                setModel({ ...model, firmware_target: e.target.value })
-              }
+              value={model.firmware_program_key ?? ""}
+              onChange={(e) => setModel({ ...model, firmware_program_key: e.target.value })}
             >
-              <option value="esp32_device">ESP32 device</option>
-              <option value="esp32_test_light">ESP32 test light</option>
+              <option value="">Choose a program</option>
+              {compatiblePrograms.map((program) => (
+                <option key={program.key} value={program.key}>{program.name} ({program.key})</option>
+              ))}
             </select>
           </label>
           <label>
@@ -349,9 +364,10 @@ export default function DeviceTypesPage() {
           </button>
         </div>
       )}
-      <div className="panel" style={{ marginBottom: 20 }}>
+      {canReadProducts && <div className="panel" style={{ marginBottom: 20 }}>
         <div className="table-wrap">
-          <table>
+          <table className="fixed-table products-table">
+            <colgroup><col /><col /><col /><col /><col className="product-actions-column" /></colgroup>
             <thead>
               <tr>
                 <th>Model</th>
@@ -374,38 +390,48 @@ export default function DeviceTypesPage() {
                   </td>
                   <td>
                     {m.hardware_version}
-                    <div>{m.firmware_target}</div>
+                    <div>{programs.find((program) => program.key === m.firmware_program_key)?.name ?? "No program assigned"}</div>
                   </td>
                   <td>{m.capabilities?.join(", ") || "No controls"}</td>
                   <td>
-                    <PermissionGate permission="models.change" action>
-                      <button
-                        disabled={busy}
-                        className="secondary-button"
-                        aria-label={`Edit ${m.name}`}
-                        onClick={() => {
-                          setModel({
-                            ...m,
-                            capabilities: [...(m.capabilities || [])],
-                          });
-                          setEditing(true);
-                          setShowModel(true);
-                          setError("");
-                        }}
-                      >
-                        Edit
-                      </button>
-                    </PermissionGate>
-                    <PermissionGate permission="models.delete" action>
-                      <button
-                        disabled={busy}
-                        className="secondary-button danger-text"
-                        aria-label={`Delete ${m.name}`}
-                        onClick={() => setDeleting(m)}
-                      >
-                        Delete
-                      </button>
-                    </PermissionGate>
+                    <div className="product-row-actions">
+                      <div>{canFlash && m.firmware_program_key && (
+                        <button className="secondary-button" onClick={() => setFlash({ product: {
+                          ...m, firmware_profile: programs.find((program) => program.key === m.firmware_program_key)?.profile,
+                        } })}
+                          aria-label={`Flash ${m.name} over USB`}>
+                          Flash over USB
+                        </button>
+                      )}</div>
+                      <PermissionGate permission="models.change" action>
+                        <button
+                          disabled={busy}
+                          className="secondary-button"
+                          aria-label={`Edit ${m.name}`}
+                          onClick={() => {
+                            setModel({
+                              ...m,
+                              capabilities: [...(m.capabilities || [])],
+                            });
+                            setEditing(true);
+                            setShowModel(true);
+                            setError("");
+                          }}
+                        >
+                          Edit
+                        </button>
+                      </PermissionGate>
+                      <PermissionGate permission="models.delete" action>
+                        <button
+                          disabled={busy}
+                          className="secondary-button danger-text"
+                          aria-label={`Delete ${m.name}`}
+                          onClick={() => setDeleting(m)}
+                        >
+                          Delete
+                        </button>
+                      </PermissionGate>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -419,7 +445,13 @@ export default function DeviceTypesPage() {
             </tbody>
           </table>
         </div>
-      </div>
+      </div>}
+      {flash && <UsbFlashDialog guided
+        {...flash}
+        allowFactory={can("inventory.create")}
+        allowReset={can("devices.delete")}
+        onClose={() => setFlash(null)}
+      />}
       {showType && <Modal title="Create device type" onClose={()=>setShowType(false)}>
       {error && <div role="alert" className="alert error">{error}</div>}
       <div className="panel" style={{ marginBottom: 20 }}>
@@ -471,7 +503,8 @@ export default function DeviceTypesPage() {
       </Modal>}
       <div className="panel">
         <div className="table-wrap">
-          <table>
+          <table className="fixed-table types-table">
+            <colgroup><col /><col /><col /></colgroup>
             <thead>
               <tr>
                 <th>Name</th>

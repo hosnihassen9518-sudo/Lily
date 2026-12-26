@@ -7,6 +7,7 @@ RESOURCE_ACTIONS = {
     "devices": ["read", "change", "delete", "control", "export"],
     "inventory": ["read", "create", "change", "export_secrets"],
     "models": ["read", "create", "change", "delete"],
+    "firmware": ["publish"],
     "device_types": ["read", "create"],
     "homes": ["read", "create", "change", "delete"],
     "rooms": ["read", "create", "change", "delete"],
@@ -27,6 +28,7 @@ PERMISSIONS = frozenset(
     for action in actions
 )
 SECURITY_RESOURCES = {
+    "firmware",
     "administrators",
     "roles",
     "api_roles",

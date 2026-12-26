@@ -18,7 +18,12 @@ class Base(DeclarativeBase):
     pass
 
 def get_db():
+    from app.services.audit_capture import active_audit
+
     db = SessionLocal()
+    context = active_audit.get()
+    if context is not None:
+        context.identify(db)
     try:
         yield db
     finally:

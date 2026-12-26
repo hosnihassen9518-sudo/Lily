@@ -1,10 +1,22 @@
 from datetime import datetime, timezone
-from sqlalchemy import String, Text, DateTime, ForeignKey, Integer, JSON
+from sqlalchemy import String, Text, DateTime, ForeignKey, Integer, JSON, LargeBinary
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
 
 def utcnow():
     return datetime.now(timezone.utc)
+
+class FirmwareProgram(Base):
+    __tablename__ = 'firmware_programs'
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    description: Mapped[str] = mapped_column(String(500))
+    profile: Mapped[str] = mapped_column(String(80))
+    variables: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)
+    source_files: Mapped[list[str]] = mapped_column(JSON, default=list)
+    archive: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+
 
 class DeviceModel(Base):
     __tablename__ = 'device_models'
@@ -13,6 +25,9 @@ class DeviceModel(Base):
     device_type_id: Mapped[int] = mapped_column(ForeignKey('device_types.id'))
     hardware_version: Mapped[str] = mapped_column(String(50), default='1.0')
     firmware_target: Mapped[str] = mapped_column(String(80))
+    firmware_program_key: Mapped[str | None] = mapped_column(
+        ForeignKey('firmware_programs.key', name='fk_device_models_firmware_program'), nullable=True, index=True
+    )
     capabilities: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     theme_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
     image_key: Mapped[str | None] = mapped_column(String(64), nullable=True)

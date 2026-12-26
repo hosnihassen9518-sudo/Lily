@@ -179,6 +179,10 @@ def exchange_credential(db, secret):
         expires_at=expires,
         commit=False,
     )
-    audit(db, user.id, "api.exchange", row.id)
+    audit(db, user.id, "api.exchange", row.id, details={
+        'username': user.email, 'action_type': 'Login', 'object_type': 'API credential',
+        'description': 'Exchange API credential for a session',
+        'after': {'session': 'active', 'channel': 'api'},
+    })
     db.commit()
     return result

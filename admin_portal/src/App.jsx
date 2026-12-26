@@ -13,6 +13,7 @@ import AuditPage from "./pages/AuditPage";
 import PermissionGate from "./components/PermissionGate";
 import MusicPage from "./pages/MusicPage";
 import HomesPage from "./pages/HomesPage";
+import FirmwareProgramsPage from "./pages/FirmwareProgramsPage";
 import DeviceTypesPage from "./pages/DeviceTypesPage";
 import Layout from "./components/Layout";
 import SettingsPage from "./pages/SettingsPage";
@@ -29,6 +30,14 @@ function Protected({ children }) {
   }
 
   return user ? children : <Navigate to="/login" replace />;
+}
+
+function ProductsRoute() {
+  const { can } = useAuth();
+  if (can("models.read") || (can("inventory.change") && can("inventory.export_secrets"))) {
+    return <DeviceTypesPage />;
+  }
+  return <PermissionGate permission="models.read" denial />;
 }
 
 export default function App() {
@@ -78,9 +87,13 @@ export default function App() {
         />
         <Route
           path="device-types"
+          element={<ProductsRoute />}
+        />
+        <Route
+          path="firmware"
           element={
             <PermissionGate permission="models.read" denial>
-              <DeviceTypesPage />
+              <FirmwareProgramsPage />
             </PermissionGate>
           }
         />

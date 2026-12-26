@@ -66,6 +66,50 @@ function SessionSettings() {
   );
 }
 
+function UsbFlashSettings() {
+  const [allowHttp, setAllowHttp] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    api.usbFlashPolicy()
+      .then((policy) => setAllowHttp(policy.allow_http))
+      .catch((error) => setMessage(error.message));
+  }, []);
+
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
+    try {
+      const policy = await api.setUsbFlashPolicy(allowHttp);
+      setAllowHttp(policy.allow_http);
+      setMessage("USB flashing setting saved.");
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="panel form-grid" onSubmit={save}>
+      <h2>USB flashing</h2>
+      <p>On HTTP, each flashing PC must trust the exact Lily address in Chrome or Edge.</p>
+      <PermissionGate permission="settings.change" action>
+        <label className="access-check">
+          <input type="checkbox" checked={allowHttp === true} disabled={busy || allowHttp === null}
+            onChange={(event) => setAllowHttp(event.target.checked)} />
+          Allow USB flashing over HTTP
+        </label>
+      </PermissionGate>
+      <PermissionGate permission="settings.change" action>
+        <button className="primary-button" disabled={busy || allowHttp === null}>Save USB flashing</button>
+      </PermissionGate>
+      {message && <p role="status">{message}</p>}
+    </form>
+  );
+}
+
 export default function SettingsPage() {
   const {can} = useAuth();
   const location = useLocation();
@@ -84,6 +128,6 @@ export default function SettingsPage() {
         <NavLink key={path} className={({isActive}) => isActive ? "primary-button" : "secondary-button"} to={`/settings/${path}`}>{label}</NavLink>)}
     </nav>
     {location.pathname.replace(/\/$/, "") === "/settings" ?
-      (can("settings.read") ? <><SessionSettings/><RateLimits/></> : <p>Select a settings section.</p>) : <Outlet/>}
+      (can("settings.read") ? <><SessionSettings/><UsbFlashSettings/><RateLimits/></> : <p>Select a settings section.</p>) : <Outlet/>}
   </>;
 }
