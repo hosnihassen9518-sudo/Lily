@@ -79,6 +79,11 @@ def device_auth(db,payload):
     device=locked_device(db,serial=payload.serial_number)
     if not device or not verify_password(payload.device_secret,device.secret_hash):
         raise HTTPException(401,'Invalid device credentials')
+    from app.services.audit_capture import active_audit
+
+    journal = active_audit.get()
+    if journal is not None:
+        journal.identify(db, username=f'Device {device.serial_number}')
     return device
 
 def require_mutable(device):

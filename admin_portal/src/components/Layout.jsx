@@ -10,6 +10,7 @@ import {
   X,
   House,
   Shapes,
+  Code2,
   Settings,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -19,7 +20,8 @@ const items = [
   { to: "/homes", label: "Homes", icon: House },
   { to: "/devices", label: "Devices", icon: Cpu },
   { to: "/inventory", label: "Inventory", icon: Cpu },
-  { to: "/device-types", label: "Models & features", icon: Shapes },
+  { to: "/device-types", label: "Products", icon: Shapes },
+  { to: "/firmware", label: "Firmware Library", icon: Code2 },
   { to: "/users", label: "Users", icon: Users },
   { to: "/music", label: "Music", icon: Music2 },
   { to: "/settings", label: "Settings", icon: Settings },
@@ -27,6 +29,21 @@ const items = [
 
 export default function Layout() {
   const { user, logout, can } = useAuth();
+  const [logoutPending, setLogoutPending] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+
+  async function signOut() {
+    setLogoutPending(true);
+    setLogoutError("");
+    try {
+      await logout();
+    } catch (error) {
+      setLogoutError(error.message || "Sign out failed. Try again.");
+    } finally {
+      setLogoutPending(false);
+    }
+  }
+
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
@@ -51,6 +68,7 @@ export default function Layout() {
             .filter(
               (item) =>
                 item.to === "/settings" ||
+                (item.to === "/device-types" && can("inventory.change") && can("inventory.export_secrets")) ||
                 can(
                   {
                     "/": "dashboard.read",
@@ -58,6 +76,7 @@ export default function Layout() {
                     "/devices": "devices.read",
                     "/inventory": "inventory.read",
                     "/device-types": "models.read",
+                    "/firmware": "models.read",
                     "/users": "users.read",
                     "/music": "music.read",
                     "/settings": "settings.read",
@@ -95,7 +114,8 @@ export default function Layout() {
             </div>
           </div>
 
-          <button className="logout-button" onClick={logout}>
+          {logoutError && <p className="logout-error" role="alert">{logoutError}</p>}
+          <button className="logout-button" onClick={signOut} disabled={logoutPending}>
             <LogOut size={18} />
             Sign out
           </button>

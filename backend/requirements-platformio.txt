@@ -1,0 +1,17 @@
+platformio==6.1.19
+
+# The ESP32-S3 and XIAO platforms run esptool with this Python interpreter.
+argcomplete>=3
+bitstring>=3.1.6,!=4.2.0
+click<9
+cryptography>=43.0.0
+ecdsa>=0.16.0
+intelhex>=2.3.0
+PyYAML>=6.0.2
+reedsolo>=1.5.3,<1.8
+rich-click>=1.8.6
+
+# pioarduino otherwise tries to install these during the C6 build.
+esp-idf-size>=1.6.1
+rich>=14.0.0
+wheel>=0.35.1

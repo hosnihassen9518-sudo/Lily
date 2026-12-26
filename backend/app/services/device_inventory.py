@@ -11,6 +11,7 @@ from app.models.smart_device import DeviceProfile
 from app.models.device_lifecycle import DeviceIdentity
 from app.core.security import hash_password
 from app.core.config import settings
+from app.services.firmware_programs import PROFILES, program_for, seed_programs
 from app.services.device_authorization import prepare_signing_key, public_pem, private_pem
 
 def c_string(value: str) -> str:
@@ -51,14 +52,16 @@ def create_inventory(db, type_id: int, model_key: str, name: str | None = None, 
         'DEVICE_RECEIPT_PRIVATE_KEY': private_pem(device_key),
     }
     pins = {'LED_PIN': 18} if dtype.key == 'test_light' else {'RGB_PIN': 4, 'I2S_BCLK_PIN': 12, 'I2S_LRC_PIN': 13, 'I2S_DOUT_PIN': 14, 'MIC_BCLK_PIN': 15, 'MIC_WS_PIN': 16, 'MIC_DATA_PIN': 17}
-    if model_key == "lily_led_strip":
+    program = program_for(db, model)
+    profile = program.profile if program else None
+    if profile == "lily_led_strip":
         pins.update(LED_COUNT=5, LILY_LED_STRIP=1)
-    if model_key == 'lily_v2':
+    if profile == 'lily_v2':
         pins = dict(RGB_PIN=18, LED_COUNT=5, I2S_BCLK_PIN=10, I2S_LRC_PIN=40, I2S_DOUT_PIN=15)
         pins['LILY_V2_CONFIG'] = 1
         values['FIRMWARE_VERSION'] = '2.0.0'
     values.update(pins)
-    header = '#pragma once\n\n' + ('// Build: pio run -d esp32_device -e lily_v2\n' if model_key == 'lily_v2' else '') + '\n'.join('#define ' + key + ' ' + (str(value) if isinstance(value, int) else c_string(value)) for key, value in values.items()) + '\n'
+    header = '#pragma once\n\n' + ('// Build: pio run -d esp32_device -e lily_v2\n' if profile == 'lily_v2' else '') + '\n'.join('#define ' + key + ' ' + (str(value) if isinstance(value, int) else c_string(value)) for key, value in values.items()) + '\n'
     from app.services.provisioning_archive import archive_config
     archive_config(db,device.id,{'serial_number':serial,'device_secret':secret,'filename':serial+'-device_config.h','config_header':header})
     if usb_mac is not None:
@@ -70,6 +73,7 @@ def create_inventory(db, type_id: int, model_key: str, name: str | None = None, 
             'filename': serial + '-device_config.h', 'config_header': header}
 
 def seed_models(db):
+    seed_programs(db)
     for key, name, type_key, target in (
         ('lily_v1', 'LILY-V1', 'lily_audio_light', 'esp32_device'),
         ('lily_v2', 'Lily Light + Speaker', 'lily_audio_light', 'esp32_device'),
@@ -83,6 +87,7 @@ def seed_models(db):
         if db.get(DeviceModel, key) is None:
             image = {'lily_v2': 'lily-speaker', 'lily_led_strip': 'lily-light'}.get(key)
             db.add(DeviceModel(key=key, name=name, device_type_id=dtype.id, firmware_target=target,
+                               firmware_program_key=key if key in PROFILES else None,
                                theme_key='kids' if image else None, image_key=image,
                                capabilities=["power", "light", "brightness", "rgb", "audio", "volume"] if key == 'lily_v2' else ["power", "light", "brightness", "rgb"] if key == "lily_led_strip" else None))
     if db.get(AppSetting, 'mobile_session_months') is None:

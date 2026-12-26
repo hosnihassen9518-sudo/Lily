@@ -11,6 +11,7 @@
 #include <mutex>
 
 #include "lily_factory_config.h"
+#include "lily_usb_identity.h"
 #include "board_pins.h"
 #include "device_lifecycle.h"
 #include "device_message_rules.h"
@@ -103,7 +104,7 @@ void setAudioPlaying(bool playing) {
     if (speakerTestActive) finishSpeakerTest();
   } else {
     if (!streamUrl.isEmpty()) {
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+#if !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32C6)
       if (!audio.connecttohost(streamUrl.c_str())) audioFailed = true;
 #endif
     } else if (LittleFS.exists(AUDIO_CURRENT_PATH)) {
@@ -300,7 +301,7 @@ void pollCatalog() {
     size_t freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
     audioError = "";
     if (mode == "stream" || !canStageAudio(freeBytes, catalogExpected)) {
-#if defined(CONFIG_IDF_TARGET_ESP32C3)
+#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32C6)
       catalogFailure("This board needs enough local storage to download the MP3.");
 #else
       {
@@ -417,7 +418,7 @@ void publishState(bool force) {
     audioState["downloading"] = catalogDownloading || !catalogPending.isEmpty();
     audioState["stream_available"] = !streamUrl.isEmpty();
     audioState["free_bytes"] = LittleFS.totalBytes() - LittleFS.usedBytes();
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+#if !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32C6)
     audioState["sample_rate"] = audio.getSampleRate();
     audioState["bits_per_sample"] = audio.getBitsPerSample();
     audioState["channels"] = audio.getChannels();
@@ -893,6 +894,7 @@ bool provisionOverBle(const BleWifiRequest& request,String& detail) { return pro
 
 void setup() {
   Serial.begin(115200);
+  beginLilyUsbIdentity();
   delay(500);
 
   pixel.begin();
@@ -913,7 +915,7 @@ void setup() {
   Serial.printf("Lily boot: serial=%s firmware=%s flash=%u psram=%u filesystem=%u free=%u\n",
                 DEVICE_SERIAL, FIRMWARE_VERSION, ESP.getFlashChipSize(), ESP.getPsramSize(),
                 unsigned(LittleFS.totalBytes()), unsigned(LittleFS.totalBytes() - LittleFS.usedBytes()));
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+#if !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32C6)
   audio.setConnectionTimeout(5000, 5000);
 #endif
   audio.setVolume(map(audioVolume, 0, 100, 0, 21));
@@ -950,6 +952,7 @@ void setup() {
 }
 
 void loop() {
+  pollLilyUsbIdentity();
   pollDeviceLifecycle();
   pollBleProvisioning();
   if(allowsUserFileMutation(deviceResetPending()))webServer.handleClient();
@@ -966,7 +969,7 @@ void loop() {
       audioError = "Audio playback failed. Check Wi-Fi and select the catalog track again.";
       stateChanged = true;
     }
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+#if !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32C6)
     static unsigned long lastAudioDiagnostic = 0;
     if (audio.isRunning() && millis() - lastAudioDiagnostic >= 5000) {
       lastAudioDiagnostic = millis();
@@ -995,7 +998,7 @@ void loop() {
 
     mqtt.loop();
 
-    const bool heartbeatDue = millis() - lastHeartbeat > 30000;
+    const bool heartbeatDue = millis() - lastHeartbeat > LILY_HEARTBEAT_MS;
     if (heartbeatDue) {
       lastHeartbeat = millis();
       publishHeartbeat();

@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.user import User
 from app.services.access_sessions import validate_session
+from app.services.audit_capture import active_audit
 
 bearer = HTTPBearer()
 
@@ -13,11 +14,14 @@ def get_current_user(
     creds: HTTPAuthorizationCredentials = Depends(bearer),
     db: Session = Depends(get_db),
 ) -> User:
+    journal = active_audit.get()
+    if journal is not None:
+        journal.identify(db)
     context = validate_session(db, creds.credentials)
+    if journal is not None:
+        journal.identify(db, context.principal)
     request.state.access = context
     request.state.access_db = db
-    request.state.audit_actor_id = context.principal.id
-    request.state.audit_bind = db.get_bind()
     from app.services.route_policies import enforce_policy
     from app.services.rate_limits import session_limit
 

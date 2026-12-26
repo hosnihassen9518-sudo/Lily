@@ -158,37 +158,8 @@ def health():
 
 @app.middleware("http")
 async def audit_mutations(request, call_next):
-    response = await call_next(request)
-    context = getattr(request.state, "access", None)
-    db = getattr(request.state, "access_db", None)
-    from app.services.route_policies import policy_for
+    from app.services.audit_capture import capture_request
 
-    endpoint = request.scope.get("endpoint")
-    policy = policy_for(endpoint) if endpoint else None
-    if (
-        context
-        and db
-        and (
-            request.method not in ("GET", "HEAD", "OPTIONS")
-            or policy == "inventory.export_secrets"
-        )
-    ):
-        from app.services.access_audit import audit
-
-        route = request.scope.get("route")
-        path = getattr(route, "path", "authenticated-action")
-        if response.status_code >= 400:
-            db.rollback()
-        from sqlalchemy.orm import Session
-
-        with Session(bind=request.state.audit_bind) as journal:
-            audit(
-                journal,
-                request.state.audit_actor_id,
-                request.method + " " + path,
-                ":".join(str(v) for v in request.path_params.values()),
-                "success" if response.status_code < 400 else "denied",
-            )
-            journal.commit()
+    response = await capture_request(request, call_next)
     response.headers["Cache-Control"] = "no-store"
     return response

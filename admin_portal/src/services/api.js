@@ -63,6 +63,9 @@ export const api = {
     }),
 
   me: () => request("/auth/me"),
+  logout: () => request("/auth/logout", { method: "POST" }),
+  auditEvents: (params, signal) => request(`/access/audit?${params}`, { signal }),
+  exportAudit: (params) => request(`/access/audit/export.csv?${params}`),
 
   dashboard: () => request("/admin/dashboard"),
   homes: () => request("/admin/homes"),
@@ -84,9 +87,17 @@ export const api = {
   downloadDeviceConfig: (id) => request(`/admin/device-inventory/${id}/config`),
   resyncDevice: (id) =>
     request(`/admin/device-inventory/${id}/resync`, { method: "POST" }),
+  usbFlashPolicy: () => request("/admin/usb-flash-policy"),
+  setUsbFlashPolicy: (allow_http) => request("/admin/usb-flash-policy", {
+    method: "PATCH", body: JSON.stringify({ allow_http }),
+  }),
+  usbFlashPrograms: () => request("/admin/usb-flash/programs"),
   usbFlashModels: () => request("/admin/usb-flash/models"),
   usbFlashDevice: (serial, mac) => request(`/admin/usb-flash/devices/${encodeURIComponent(serial)}?mac=${encodeURIComponent(mac)}`),
+  usbFlashFactoryStatus: (mac) => request(`/admin/usb-flash/factory/${encodeURIComponent(mac)}`),
   usbFlashRecovery: (mac) => request(`/admin/usb-flash/recovery/${encodeURIComponent(mac)}`),
+  usbFlashBuildLog: (id, after, signal) =>
+    request(`/admin/usb-flash/build-log/${encodeURIComponent(id)}?after=${after}`, { cache: "no-store", signal }),
   usbFlashPackage: (payload) => request("/admin/usb-flash/package", { method: "POST", body: JSON.stringify(payload), cache: "no-store" }),
   usbFlashReset: (payload) => request("/admin/usb-flash/reset", { method: "POST", body: JSON.stringify(payload) }),
   usbFlashComplete: (payload) => request("/admin/usb-flash/complete", { method: "POST", body: JSON.stringify(payload) }),
@@ -95,6 +106,14 @@ export const api = {
       "/admin/devices/export.csv" +
         (fields ? "?fields=" + encodeURIComponent(fields.join(",")) : ""),
     ),
+  firmwarePrograms: () => request("/admin/firmware-programs"),
+  firmwareSource: (key) => request(`/admin/firmware-programs/${encodeURIComponent(key)}/source`),
+  saveFirmwareProgram: (program, archive) => {
+    const body = new FormData();
+    body.append("details", JSON.stringify(program));
+    if (archive) body.append("archive", archive);
+    return request(`/admin/firmware-programs/${encodeURIComponent(program.key)}`, { method: "PUT", body });
+  },
   deviceModels: () => request("/admin/device-models"),
   deviceFeatures: () => request("/admin/device-features"),
   createDeviceModel: (payload) =>
