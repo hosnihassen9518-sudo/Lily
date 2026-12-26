@@ -133,7 +133,8 @@ export default function PrintDesignViewer({ file }) {
 
   return (
     <div>
-      <div className="print-design-stage" ref={stage}>
+      <div className="print-design-stage">
+        <div className="print-design-canvas" ref={stage} />
         {status && <p role="status">{status}</p>}
       </div>
       {!status && <div className="access-actions print-design-controls">

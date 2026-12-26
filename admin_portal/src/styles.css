@@ -793,11 +793,13 @@ fieldset.firmware-form-section {
   overflow: hidden;
 }
 .print-design-stage {
+  position: relative;
   display: grid;
   place-items: center;
   background: color-mix(in srgb, currentColor 5%, transparent);
 }
-.print-design-stage p { padding: 16px; text-align: center; }
+.print-design-stage p { position: relative; padding: 16px; text-align: center; }
+.print-design-canvas { position: absolute; inset: 0; }
 .print-design-stage canvas { display: block; width: 100%; height: 100%; }
 .print-design-photo { object-fit: contain; }
 .print-design-controls, .print-design-download, .print-design-form { margin-top: 12px; }
