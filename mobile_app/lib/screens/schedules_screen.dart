@@ -1,3 +1,4 @@
+import '../widgets/color_wheel.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/device.dart';
@@ -114,6 +115,12 @@ class _SchedulesScreenState extends State<SchedulesScreen> {
     bool includeLight = existing == null || originalAction.containsKey('light');
     bool includeAudio = existing == null || originalAction.containsKey('audio');
     bool lightOn = originalAction['light']?['enabled'] ?? true;
+    final initial = currentDevice(context.read<AppState>())!;
+    final light = originalAction['light'];
+    double level = ((light?['brightness'] ?? initial.brightness) as num).toDouble();
+    Color shade = Color.fromARGB(255, light?['r'] ?? initial.r,
+        light?['g'] ?? initial.g, light?['b'] ?? initial.b);
+    String animation = light?['animation'] ?? 'solid';
     bool audioPlay = originalAction['audio'] == 'play';
 
     final ok = await showDialog<bool>(
@@ -207,6 +214,23 @@ class _SchedulesScreenState extends State<SchedulesScreen> {
                           onChanged: (v) => setDialogState(() => lightOn = v),
                           title: const Text('Turn light on'),
                         ),
+                      if (includeLight && device?.hasCapability('brightness') == true) ...[
+                        Text('Brightness: ${level.round()}%'),
+                        Slider(value: level, max: 100, divisions: 100,
+                          onChanged: (v) => setDialogState(() => level = v)),
+                      ],
+                      if (includeLight && device?.hasCapability('animation') == true)
+                        DropdownButton<String>(
+                          value: animation,
+                          items: const [
+                            DropdownMenuItem(value: 'solid', child: Text('Solid')),
+                            DropdownMenuItem(value: 'breathe', child: Text('Breathe')),
+                            DropdownMenuItem(value: 'rainbow', child: Text('Rainbow')),
+                          ],
+                          onChanged: (v) => setDialogState(() => animation = v!),
+                        ),
+                      if (includeLight && device?.hasCapability('rgb') == true && animation != 'rainbow')
+                        ColorWheel(color: shade, onChanged: (v) => setDialogState(() => shade = v)),
                       if (device?.supportsAudio == true)
                         CheckboxListTile(
                             value: includeAudio,
@@ -258,14 +282,15 @@ class _SchedulesScreenState extends State<SchedulesScreen> {
     final action = <String, dynamic>{
       if (device?.supportsLight == true && includeLight)
         'light': {
-          for (final entry
-              in Map<String, dynamic>.from(originalAction['light'] ?? {})
-                  .entries)
-            if ((entry.key == 'brightness' &&
-                    device?.hasCapability('brightness') == true) ||
-                (['r', 'g', 'b'].contains(entry.key) &&
-                    device?.hasCapability('rgb') == true))
-              entry.key: entry.value,
+          if (device?.hasCapability('brightness') == true)
+            'brightness': level.round(),
+          if (device?.hasCapability('rgb') == true) ...{
+            'r': (shade.r * 255).round(),
+            'g': (shade.g * 255).round(),
+            'b': (shade.b * 255).round(),
+          },
+          if (device?.hasCapability('animation') == true)
+            'animation': animation,
           'enabled': lightOn
         },
       if (device?.supportsAudio == true && includeAudio)

@@ -31,6 +31,8 @@ class _DeviceScreenState extends State<DeviceScreen> {
       'enabled': device!.lightEnabled,
       if (d.hasCapability('brightness')) 'brightness': brightness.round(),
       if (d.hasCapability('rgb')) ...{
+        if (d.hasCapability('animation') && animation != null)
+          'animation': animation,
         'r': (color.r * 255).round(),
         'g': (color.g * 255).round(),
         'b': (color.b * 255).round(),
@@ -48,6 +50,8 @@ class _DeviceScreenState extends State<DeviceScreen> {
 
   bool initialized = false;
   bool changingLightPower = false;
+  String? animation;
+  String? lastReported;
   double brightness = 100;
   double volume = 50;
   Color color = Colors.white;
@@ -60,6 +64,14 @@ class _DeviceScreenState extends State<DeviceScreen> {
   }
 
   void initialize(Device d) {
+    final reported = d.genericState['light'];
+    if (reported is Map && const ['solid', 'breathe', 'rainbow'].contains(reported['animation'])) {
+      final mode = reported['animation'] as String;
+      if (mode != lastReported && _lightQueue?.latestIntent == null) {
+        animation = mode;
+        lastReported = mode;
+      }
+    }
     if (initialized) return;
     brightness = d.brightness.toDouble();
     volume = d.volume.toDouble();
@@ -80,6 +92,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
     _lightQueue?.reconcile();
     final pending = _lightQueue?.latestIntent;
     if (pending != null) {
+      animation = pending['animation'] as String?;
       brightness = (pending['brightness'] as int? ?? d.brightness).toDouble();
       color = Color.fromARGB(
         255,
@@ -353,13 +366,30 @@ class _DeviceScreenState extends State<DeviceScreen> {
                         ],
                         if (d.hasCapability('rgb')) ...[
                           const SizedBox(height: 12),
+                          if (d.hasCapability('animation'))
+                            DropdownButton<String>(
+                              hint: const Text('Choose animation'),
+                              value: animation,
+                              items: const [
+                                DropdownMenuItem(value: 'solid', child: Text('Solid')),
+                                DropdownMenuItem(value: 'breathe', child: Text('Breathe')),
+                                DropdownMenuItem(value: 'rainbow', child: Text('Rainbow')),
+                              ],
+                              onChanged: d.online ? (v) {
+                                setState(() => animation = v);
+                                flushLight();
+                              } : null,
+                            ),
                           const Text('Color'),
                           const SizedBox(height: 10),
                           ColorWheel(
                             color: color,
                             onChanged: d.online
                                 ? (value) {
-                                    setState(() => color = value);
+                                    setState(() {
+                                      color = value;
+                                      if (d.hasCapability('animation') && animation != 'breathe') animation = 'solid';
+                                    });
                                     queueLight();
                                   }
                                 : null,
@@ -369,7 +399,10 @@ class _DeviceScreenState extends State<DeviceScreen> {
                             child: TextButton(
                               onPressed: d.online
                                   ? () {
-                                      setState(() => color = Colors.white);
+                                      setState(() {
+                                      color = Colors.white;
+                                      if (d.hasCapability('animation') && animation != 'breathe') animation = 'solid';
+                                    });
                                       flushLight();
                                     }
                                   : null,

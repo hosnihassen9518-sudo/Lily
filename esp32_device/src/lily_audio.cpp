@@ -1,6 +1,6 @@
 #include "lily_audio.h"
 
-#if defined(CONFIG_IDF_TARGET_ESP32C3)
+#if defined(CONFIG_IDF_TARGET_ESP32C3) && LILY_PROFILE != 1 && LILY_PROFILE != 2
 #include <driver/i2s.h>
 #include <new>
 

@@ -20,6 +20,10 @@
 #include "storage_paths.h"
 #include "audio_storage_policy.h"
 #include "touch_press.h"
+#include "light_control.h"
+#ifdef LILY_EXPECTED_PROFILE
+static_assert(LILY_EXPECTED_PROFILE == LILY_PROFILE, "Select the environment named in device_config.h");
+#endif
 
 WebServer webServer(80);
 WiFiClient wifiClient;
@@ -29,7 +33,7 @@ PubSubClient mqtt(wifiClient);
 #define FIRMWARE_VERSION "2.0.0"
 #endif
 #ifndef LED_COUNT
-#ifdef LILY_V2
+#if defined(LILY_V2) || LILY_PROFILE
 #define LED_COUNT 5
 #else
 #define LED_COUNT 1
@@ -84,17 +88,58 @@ String topic(const char* suffix) {
   return "devices/" + String(DEVICE_SERIAL) + "/" + suffix;
 }
 
-void applyLight() {
-  if (!lightEnabled) {
-    pixel.clear();
-    pixel.show();
-    return;
-  }
+const char* const effects[] = {"solid", "breathe", "rainbow"};
+unsigned effect = 0;
+uint32_t lastFrame = 0;
 
-  pixel.setBrightness(255);
-  pixel.fill(pixel.Color(lightR * lightBrightness / 100, lightG * lightBrightness / 100,
-                        lightB * lightBrightness / 100));
+void applyLight() {
+  lastFrame = millis();
+  const unsigned level = lightEnabled ? intensity(lightBrightness, effect, lastFrame) : 0;
+  if (effect == 2) {
+    for (unsigned i = 0; i < LED_COUNT; ++i) {
+      const uint16_t hue = (lastFrame % 8000) * 65536UL / 8000 + i * 65536UL / LED_COUNT;
+      pixel.setPixelColor(i, pixel.ColorHSV(hue, 255, 255 * level / 100));
+    }
+  } else {
+    pixel.fill(pixel.Color(lightR * level / 100, lightG * level / 100, lightB * level / 100));
+  }
   pixel.show();
+}
+
+void changeLight(JsonObjectConst light) {
+  lightEnabled = light["enabled"] | lightEnabled;
+  lightBrightness = constrain(light["brightness"] | int(lightBrightness), 0, 100);
+  if (hasRgb) {
+    lightR = light["r"] | lightR;
+    lightG = light["g"] | lightG;
+    lightB = light["b"] | lightB;
+  }
+  if (hasEffects && light["animation"].is<const char*>()) {
+    for (unsigned i = 0; i < 3; ++i)
+      if (strcmp(light["animation"].as<const char*>(), effects[i]) == 0) effect = i;
+  }
+  applyLight();
+}
+
+void localLight(Gesture gesture) {
+  static unsigned color = 0;
+  static const uint8_t palette[][3] = {{255,255,255},{255,130,45},{255,0,0},
+                                      {0,255,0},{0,70,255},{180,0,255}};
+  if (gesture == Gesture::None) return;
+  lightEnabled = gesture == Gesture::Toggle ? !lightEnabled : true;
+  if (gesture == Gesture::Dim)
+    lightBrightness = lightBrightness <= 10 ? 100 : lightBrightness - 10;
+  if (lightEnabled && !lightBrightness) lightBrightness = 100;
+  if (gesture == Gesture::Color) {
+    color = (color + 1) % 6;
+    lightR = palette[color][0];
+    lightG = palette[color][1];
+    lightB = palette[color][2];
+    effect = 0;
+  }
+  if (gesture == Gesture::Effect) effect = (effect + 1) % 3;
+  applyLight();
+  stateChanged = true;
 }
 
 void setAudioPlaying(bool playing) {
@@ -115,15 +160,20 @@ void setAudioPlaying(bool playing) {
 void serviceOutputs() {
   const uint32_t now = millis();
   const bool lightPressed = lightTouch.update(digitalRead(board::lightTouch) == HIGH, now);
-  const bool musicPressed = musicTouch.update(digitalRead(board::musicTouch) == HIGH, now);
+  const bool musicPressed = hasMusic && musicTouch.update(digitalRead(board::musicTouch) == HIGH, now);
 
   std::lock_guard<std::mutex> lock(outputMutex);
   if (!localControlsEnabled) return;
-  if (lightPressed) {
+  static LightPad pad;
+  if (LILY_PROFILE) {
+    localLight(pad.update(lightTouch.active(), now));
+  } else if (lightPressed) {
     lightEnabled = !lightEnabled;
     applyLight();
     stateChanged = true;
   }
+  if (lightEnabled && effect && now - lastFrame >= 33) applyLight();
+  if (!hasMusic) return;
   if (musicPressed) {
     if (audio.isRunning()) {
       setAudioPlaying(false);
@@ -406,26 +456,28 @@ void publishState(bool force) {
     light["r"] = lightR;
     light["g"] = lightG;
     light["b"] = lightB;
-
-    JsonObject audioState = doc["audio"].to<JsonObject>();
-    audioState["loaded"] = LittleFS.exists(AUDIO_CURRENT_PATH);
-    audioState["playing"] = audio.isRunning();
-    audioState["volume"] = audioVolume;
-    audioState["source"] = playbackSource;
-    audioState["title"] = audioTitle;
-    audioState["error"] = audioError;
-    audioState["downloading"] = catalogDownloading || !catalogPending.isEmpty();
-    audioState["stream_available"] = !streamUrl.isEmpty();
-    audioState["free_bytes"] = LittleFS.totalBytes() - LittleFS.usedBytes();
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
-    audioState["sample_rate"] = audio.getSampleRate();
-    audioState["bits_per_sample"] = audio.getBitsPerSample();
-    audioState["channels"] = audio.getChannels();
-    audioState["position_seconds"] = audio.getAudioCurrentTime();
-    const uint16_t audioLevel = audio.getVUlevel();
-    audioState["level_left"] = audioLevel >> 8;
-    audioState["level_right"] = audioLevel & 255;
-#endif
+    if (hasEffects) light["animation"] = effects[effect];
+  if (hasMusic) {
+      JsonObject audioState = doc["audio"].to<JsonObject>();
+      audioState["loaded"] = LittleFS.exists(AUDIO_CURRENT_PATH);
+      audioState["playing"] = audio.isRunning();
+      audioState["volume"] = audioVolume;
+      audioState["source"] = playbackSource;
+      audioState["title"] = audioTitle;
+      audioState["error"] = audioError;
+      audioState["downloading"] = catalogDownloading || !catalogPending.isEmpty();
+      audioState["stream_available"] = !streamUrl.isEmpty();
+      audioState["free_bytes"] = LittleFS.totalBytes() - LittleFS.usedBytes();
+  #if !defined(CONFIG_IDF_TARGET_ESP32C3)
+      audioState["sample_rate"] = audio.getSampleRate();
+      audioState["bits_per_sample"] = audio.getBitsPerSample();
+      audioState["channels"] = audio.getChannels();
+      audioState["position_seconds"] = audio.getAudioCurrentTime();
+      const uint16_t audioLevel = audio.getVUlevel();
+      audioState["level_left"] = audioLevel >> 8;
+      audioState["level_right"] = audioLevel & 255;
+  #endif
+  }
     stateChanged = false;
   }
   if(deviceManagementSupported())doc["generation"]=deviceGeneration();
@@ -466,18 +518,14 @@ void handleCommand(const JsonDocument& doc) {
   }
 
   std::lock_guard<std::mutex> lock(outputMutex);
+  if (!hasMusic && type != "light") return;
   if (speakerTestActive && (type == "audio_catalog" || type == "audio_play" || type == "audio_stop")) {
     audio.stopSong();
     finishSpeakerTest();
   }
   if (type == "light") {
     JsonObjectConst payload = doc["payload"];
-    lightEnabled = payload["enabled"] | lightEnabled;
-    lightBrightness = payload["brightness"] | lightBrightness;
-    lightR = payload["r"] | lightR;
-    lightG = payload["g"] | lightG;
-    lightB = payload["b"] | lightB;
-    applyLight();
+    changeLight(payload);
   } else if (type == "audio_test") {
     speakerTestRequested = true;
   } else if (type == "audio_catalog") {
@@ -577,7 +625,9 @@ void beginProvisioningAccessPoint() {
     JsonDocument doc;
     doc["serial"] = DEVICE_SERIAL;
     doc["model"] =
-#ifdef LILY_V2
+#if LILY_PROFILE && defined(DEVICE_MODEL)
+      DEVICE_MODEL;
+#elif defined(LILY_V2)
       "Lily V2";
 #else
       "LILY-V1";
@@ -587,12 +637,15 @@ void beginProvisioningAccessPoint() {
     JsonArray capabilities = doc["capabilities"].to<JsonArray>();
     capabilities.add("power");
     capabilities.add("brightness");
-    capabilities.add("rgb");
-    capabilities.add("audio");
-    capabilities.add("volume");
+    if (hasRgb) capabilities.add("rgb");
+    if (hasEffects) capabilities.add("animation");
+    if (hasMusic) {
+      capabilities.add("audio");
+      capabilities.add("volume");
+    }
     doc["firmware"] = FIRMWARE_VERSION;
     doc["configured"] = homeSsid.length() > 0;
-    doc["audio_loaded"] = LittleFS.exists(AUDIO_CURRENT_PATH);
+    if (hasMusic) doc["audio_loaded"] = LittleFS.exists(AUDIO_CURRENT_PATH);
 
     String output;
     serializeJson(doc, output);
@@ -656,7 +709,7 @@ void beginProvisioningAccessPoint() {
         "{\"ok\":true,\"detail\":\"Device connected and registered successfully.\"}");
   });
 
-#ifndef LILY_V2
+#if !defined(LILY_V2) && LILY_PROFILE != 1 && LILY_PROFILE != 2
   static bool audioUploadWriteFailed = false;
   webServer.on(
       "/audio",
@@ -748,39 +801,29 @@ String executedScheduleIds = "";
 void applyScheduleAction(JsonObjectConst action) {
   std::lock_guard<std::mutex> lock(outputMutex);
   if (action["light"].is<JsonObjectConst>()) {
-    JsonObjectConst light = action["light"];
-
-    if (!light["enabled"].isNull()) {
-      lightEnabled = light["enabled"].as<bool>();
-    }
-    if (!light["brightness"].isNull()) {
-      lightBrightness = light["brightness"].as<uint8_t>();
-    }
-    if (!light["r"].isNull()) lightR = light["r"].as<uint8_t>();
-    if (!light["g"].isNull()) lightG = light["g"].as<uint8_t>();
-    if (!light["b"].isNull()) lightB = light["b"].as<uint8_t>();
-
-    applyLight();
+    changeLight(action["light"].as<JsonObjectConst>());
   }
 
-  if (action["audio"].is<const char*>()) {
-    String audioAction = action["audio"].as<String>();
-    if (speakerTestActive && (audioAction == "play" || audioAction == "stop")) {
-      audio.stopSong(); finishSpeakerTest();
+  if (hasMusic) {
+    if (action["audio"].is<const char*>()) {
+      String audioAction = action["audio"].as<String>();
+      if (speakerTestActive && (audioAction == "play" || audioAction == "stop")) {
+        audio.stopSong(); finishSpeakerTest();
+      }
+  
+      if (audioAction == "play" && LittleFS.exists(AUDIO_CURRENT_PATH)) {
+        cancelCatalog(); streamUrl = ""; playbackSource = "local"; audioTitle = ""; audioError = "";
+        if (!audio.connecttoFS(LittleFS, AUDIO_CURRENT_PATH)) audioError = "Scheduled local playback could not start";
+      } else if (audioAction == "stop") {
+        cancelCatalog();
+        audio.stopSong();
+      }
     }
-
-    if (audioAction == "play" && LittleFS.exists(AUDIO_CURRENT_PATH)) {
-      cancelCatalog(); streamUrl = ""; playbackSource = "local"; audioTitle = ""; audioError = "";
-      if (!audio.connecttoFS(LittleFS, AUDIO_CURRENT_PATH)) audioError = "Scheduled local playback could not start";
-    } else if (audioAction == "stop") {
-      cancelCatalog();
-      audio.stopSong();
+  
+    if (!action["volume"].isNull()) {
+      audioVolume = action["volume"].as<uint8_t>();
+      audio.setVolume(map(audioVolume, 0, 100, 0, 21));
     }
-  }
-
-  if (!action["volume"].isNull()) {
-    audioVolume = action["volume"].as<uint8_t>();
-    audio.setVolume(map(audioVolume, 0, 100, 0, 21));
   }
 
   stateChanged = true;
@@ -907,16 +950,20 @@ void setup() {
   if (LittleFS.exists(AUDIO_UPLOAD_PATH)) LittleFS.remove(AUDIO_UPLOAD_PATH);
   if (LittleFS.exists(SPEAKER_TEST_PATH)) LittleFS.remove(SPEAKER_TEST_PATH);
 
-  const bool audioPinsReady = audio.setPinout(board::i2sBclk, board::i2sLrc, board::i2sDout);
-  Serial.printf("Audio I2S: BCLK=%d LRC=%d DIN=%d configured=%s\n",
-                board::i2sBclk, board::i2sLrc, board::i2sDout, audioPinsReady ? "yes" : "no");
+  if (hasMusic) {
+    const bool audioPinsReady = audio.setPinout(board::i2sBclk, board::i2sLrc, board::i2sDout);
+    Serial.printf("Audio I2S: BCLK=%d LRC=%d DIN=%d configured=%s\n",
+                  board::i2sBclk, board::i2sLrc, board::i2sDout, audioPinsReady ? "yes" : "no");
+  }
   Serial.printf("Lily boot: serial=%s firmware=%s flash=%u psram=%u filesystem=%u free=%u\n",
                 DEVICE_SERIAL, FIRMWARE_VERSION, ESP.getFlashChipSize(), ESP.getPsramSize(),
                 unsigned(LittleFS.totalBytes()), unsigned(LittleFS.totalBytes() - LittleFS.usedBytes()));
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
-  audio.setConnectionTimeout(5000, 5000);
-#endif
-  audio.setVolume(map(audioVolume, 0, 100, 0, 21));
+  if (hasMusic) {
+  #if !defined(CONFIG_IDF_TARGET_ESP32C3)
+    audio.setConnectionTimeout(5000, 5000);
+  #endif
+    audio.setVolume(map(audioVolume, 0, 100, 0, 21));
+  }
 
   beginDeviceLifecycle([](){
     std::lock_guard<std::mutex> lock(outputMutex);
@@ -924,7 +971,8 @@ void setup() {
     speakerTestRequested=false; speakerTestActive=false;
     beforeTestSource=""; beforeTestTitle=""; playbackSource="local";
     cancelCatalog(); streamUrl=""; audioTitle=""; audioError="";
-    audio.stopSong();lightEnabled=false;applyLight();homeSsid="";homePassword="";pairingToken="";
+    if (hasMusic) audio.stopSong();
+    lightEnabled=false;applyLight();homeSsid="";homePassword="";pairingToken="";
     const char* files[]={CONFIG_PATH,"/config.tmp",SCHEDULES_PATH,AUDIO_CURRENT_PATH,AUDIO_UPLOAD_PATH,SPEAKER_TEST_PATH};
     for(auto path:files)if(LittleFS.exists(path) && !LittleFS.remove(path))return false;
     return true;
@@ -933,9 +981,9 @@ void setup() {
   if (localControlsEnabled) loadConfig();
 
   pinMode(board::lightTouch, INPUT_PULLDOWN);
-  pinMode(board::musicTouch, INPUT_PULLDOWN);
+  if (hasMusic) pinMode(board::musicTouch, INPUT_PULLDOWN);
   lightTouch.begin(digitalRead(board::lightTouch) == HIGH, millis());
-  musicTouch.begin(digitalRead(board::musicTouch) == HIGH, millis());
+  if (hasMusic) musicTouch.begin(digitalRead(board::musicTouch) == HIGH, millis());
   outputTaskStarted = xTaskCreate(runOutputs, "lily-outputs", 6144, nullptr, 1, nullptr) == pdPASS;
   if (!outputTaskStarted) Serial.println("Lily output task could not start; using main loop.");
 
@@ -954,28 +1002,30 @@ void loop() {
   pollBleProvisioning();
   if(allowsUserFileMutation(deviceResetPending()))webServer.handleClient();
   if (!outputTaskStarted) serviceOutputs();
-  if (speakerTestRequested && deviceRuntimeReady()) startSpeakerTest();
-  pollCatalog();
-  {
-    std::lock_guard<std::mutex> lock(outputMutex);
-    if (speakerTestActive && !audio.isRunning()) {
-      finishSpeakerTest();
-      stateChanged = true;
+  if (hasMusic) {
+    if (speakerTestRequested && deviceRuntimeReady()) startSpeakerTest();
+    pollCatalog();
+    {
+      std::lock_guard<std::mutex> lock(outputMutex);
+      if (speakerTestActive && !audio.isRunning()) {
+        finishSpeakerTest();
+        stateChanged = true;
+      }
+      if (audioFailed.exchange(false)) {
+        audioError = "Audio playback failed. Check Wi-Fi and select the catalog track again.";
+        stateChanged = true;
+      }
+  #if !defined(CONFIG_IDF_TARGET_ESP32C3)
+      static unsigned long lastAudioDiagnostic = 0;
+      if (audio.isRunning() && millis() - lastAudioDiagnostic >= 5000) {
+        lastAudioDiagnostic = millis();
+        const uint16_t level = audio.getVUlevel();
+        Serial.printf("Audio progress: rate=%u bits=%u channels=%u time=%us level=%u,%u\n",
+                      audio.getSampleRate(), audio.getBitsPerSample(), audio.getChannels(),
+                      audio.getAudioCurrentTime(), level >> 8, level & 255);
+      }
+  #endif
     }
-    if (audioFailed.exchange(false)) {
-      audioError = "Audio playback failed. Check Wi-Fi and select the catalog track again.";
-      stateChanged = true;
-    }
-#if !defined(CONFIG_IDF_TARGET_ESP32C3)
-    static unsigned long lastAudioDiagnostic = 0;
-    if (audio.isRunning() && millis() - lastAudioDiagnostic >= 5000) {
-      lastAudioDiagnostic = millis();
-      const uint16_t level = audio.getVUlevel();
-      Serial.printf("Audio progress: rate=%u bits=%u channels=%u time=%us level=%u,%u\n",
-                    audio.getSampleRate(), audio.getBitsPerSample(), audio.getChannels(),
-                    audio.getAudioCurrentTime(), level >> 8, level & 255);
-    }
-#endif
   }
 
   static bool wasWifiConnected = false;

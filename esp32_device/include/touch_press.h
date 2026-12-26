@@ -20,6 +20,8 @@ public:
     return stableActive;
   }
 
+  bool active() const { return stableActive; }
+
 private:
   bool rawActive = false;
   bool stableActive = false;

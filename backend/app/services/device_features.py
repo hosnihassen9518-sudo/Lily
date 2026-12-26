@@ -11,6 +11,7 @@ FEATURES = [
         ('light', 'Light', 'Control the light.'),
         ('brightness', 'Brightness', 'Adjust light brightness.'),
         ('rgb', 'Color', 'Choose the light color.'),
+        ('animation', 'Animation', 'Select a light animation.'),
         ('audio', 'Audio', 'Load and play audio.'),
         ('volume', 'Volume', 'Adjust audio volume.'),
     )
@@ -20,7 +21,7 @@ def validate_capabilities(caps):
     if caps is None: return None
     if any(c not in {f['key'] for f in FEATURES} for c in caps):
         raise HTTPException(422, 'Unknown device feature')
-    dependencies = {'light': 'power', 'brightness': 'light', 'rgb': 'light', 'volume': 'audio'}
+    dependencies = {'light': 'power', 'brightness': 'light', 'rgb': 'light', 'animation': 'rgb', 'volume': 'audio'}
     for feature, dependency in dependencies.items():
         if feature in caps and dependency not in caps:
             raise HTTPException(422, f'{feature} requires {dependency}')
@@ -62,12 +63,14 @@ def require_features(db, device, *features):
 
 def validate_state(db, device, state):
     mapping = {'enabled':'power','power':'power','light':'light','light_on':'light',
-               'brightness':'brightness','r':'rgb','g':'rgb','b':'rgb','rgb':'rgb','color':'rgb',
+               'brightness':'brightness','r':'rgb','g':'rgb','b':'rgb','rgb':'rgb','color':'rgb','animation':'animation',
                'volume':'volume','audio':'audio','playing':'audio','audio_playing':'audio',
                'current_track_title':'audio'}
     for key, value in state.items():
         if key not in mapping: raise HTTPException(422, f'Unsupported control field: {key}')
         require_features(db, device, mapping[key])
+        if key == 'animation' and value not in ('solid', 'breathe', 'rainbow'):
+            raise HTTPException(422, 'Invalid light animation')
         if key == 'current_track_title' and (not isinstance(value, str) or len(value) > 255):
             raise HTTPException(422, 'Track title must be text of at most 255 characters')
         if isinstance(value, dict): validate_state(db, device, value)
@@ -91,7 +94,8 @@ def validate_command(db, device, command):
 def light_payload(db, device, fields):
     require_features(db, device, 'light')
     validate_state(db, device, fields)
-    return {'enabled': fields.get('enabled', device.light_on),
+    return {**({'animation': fields['animation']} if 'animation' in fields else {}),
+            'enabled': fields.get('enabled', device.light_on),
             'brightness': fields.get('brightness', device.brightness),
             'r': fields.get('r', device.color_r), 'g': fields.get('g', device.color_g),
             'b': fields.get('b', device.color_b)}

@@ -2,7 +2,18 @@
 
 #include <sdkconfig.h>
 
-#if defined(CONFIG_IDF_TARGET_ESP32C3)
+#if LILY_PROFILE == 1 || LILY_PROFILE == 2
+#include <FS.h>
+// Keep shared command handlers compilable without linking a decoder or touching I2S.
+struct LilyAudio {
+  bool setPinout(int, int, int) { return false; }
+  void setVolume(uint8_t) {}
+  bool connecttoFS(fs::FS&, const char*) { return false; }
+  bool isRunning() { return false; }
+  void stopSong() {}
+  void loop() {}
+};
+#elif defined(CONFIG_IDF_TARGET_ESP32C3)
 #include <AudioFileSourceFS.h>
 #include <AudioGeneratorMP3.h>
 #include <AudioGeneratorWAV.h>

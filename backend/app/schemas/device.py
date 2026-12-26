@@ -1,3 +1,4 @@
+from typing import Literal
 from pydantic import BaseModel, Field
 
 class DeviceCreate(BaseModel):
@@ -23,6 +24,7 @@ class DeviceActivate(BaseModel):
 
 class LightCommand(BaseModel):
     enabled: bool
+    animation: Literal["solid", "breathe", "rainbow"] | None = None
     brightness: int | None = Field(default=None, ge=0, le=100)
     r: int | None = Field(default=None, ge=0, le=255)
     g: int | None = Field(default=None, ge=0, le=255)

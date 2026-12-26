@@ -31,6 +31,12 @@ class ApiService {
                   _revision != revision) {
                 return;
               }
+              if (values['animation'] != null) {
+                final result = await _jsonRequest('/devices/$deviceId/light',
+                    method: 'PUT', body: values);
+                _checkCommandPublished(result);
+                return;
+              }
               await setLight(deviceId,
                   enabled: values['enabled'] as bool,
                   brightness: values['brightness'] as int?,
